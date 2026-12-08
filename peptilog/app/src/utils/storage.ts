@@ -18,6 +18,7 @@ function normalizeUser(raw: Partial<UserProfile>, fallbackIndex = 0): UserProfil
     protocols: Array.isArray(raw.protocols) ? raw.protocols : [],
     logs,
     disabledSites,
+    inventory: Array.isArray(raw.inventory) ? raw.inventory : [],
     isSampleData: Boolean(raw.isSampleData),
   };
 }

@@ -62,6 +62,26 @@ export interface DoseLog {
   notes?: string;
 }
 
+export type StorageLocation = 'freezer' | 'fridge' | 'room_temp';
+export type InventoryForm = 'lyophilized' | 'reconstituted' | 'diluent';
+export type InventoryUnit = 'mg' | 'mcg' | 'mL';
+
+export interface InventoryItem {
+  id: string;
+  name: string;
+  form: InventoryForm;
+  location: StorageLocation;
+  quantity: number;
+  strengthAmount: number;
+  strengthUnit: InventoryUnit;
+  batchNumber?: string;
+  vendor?: string;
+  expirationDate?: string; // YYYY-MM-DD
+  reconstitutedDate?: string; // YYYY-MM-DD
+  notes?: string;
+  updatedAt: string; // ISO 8601
+}
+
 export interface UserProfile {
   id: string;
   name: string;
@@ -69,6 +89,7 @@ export interface UserProfile {
   protocols: Protocol[];
   logs: DoseLog[];
   disabledSites: InjectionZoneId[];
+  inventory: InventoryItem[];
   isSampleData: boolean;
 }
 

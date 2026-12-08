@@ -6,6 +6,7 @@ import {
   Lock,
   Moon,
   Settings,
+  Snowflake,
   Sparkles,
   Sun,
   UserCheck,
@@ -15,6 +16,7 @@ import type {
   CalculatorPrefill,
   DoseLog,
   InjectionZoneId,
+  InventoryItem,
   Protocol,
   UserProfile,
 } from './types';
@@ -31,17 +33,20 @@ import { BodyMap } from './components/BodyMap';
 import { CalculatorView } from './components/CalculatorView';
 import { DashboardView } from './components/DashboardView';
 import { HistoryView } from './components/HistoryView';
+import { InventoryModal } from './components/InventoryModal';
+import { InventoryView } from './components/InventoryView';
 import { LogDoseModal } from './components/LogDoseModal';
 import { ProtocolModal } from './components/ProtocolModal';
 import { SettingsModal } from './components/SettingsModal';
 import { UserSwitcher } from './components/UserSwitcher';
 
-type TabId = 'dashboard' | 'calculator' | 'sites' | 'history';
+type TabId = 'dashboard' | 'calculator' | 'sites' | 'inventory' | 'history';
 
 const NAV_ITEMS: Array<{ id: TabId; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { id: 'dashboard', label: 'Protocols', icon: Activity },
   { id: 'calculator', label: 'Calculator', icon: Calculator },
   { id: 'sites', label: 'Body Map', icon: UserCheck },
+  { id: 'inventory', label: 'Storage', icon: Snowflake },
   { id: 'history', label: 'History', icon: CalendarDays },
 ];
 
@@ -54,6 +59,9 @@ export function App() {
   const [protocolModalOpen, setProtocolModalOpen] = useState(false);
   const [editingProtocol, setEditingProtocol] = useState<Protocol | null>(null);
   const [calculatorPrefill, setCalculatorPrefill] = useState<CalculatorPrefill | null>(null);
+
+  const [inventoryModalOpen, setInventoryModalOpen] = useState(false);
+  const [editingInventoryItem, setEditingInventoryItem] = useState<InventoryItem | null>(null);
 
   const [logModalTarget, setLogModalTarget] = useState<{
     protocol: Protocol;
@@ -124,6 +132,7 @@ export function App() {
       protocols: [],
       logs: [],
       disabledSites: [],
+      inventory: [],
       isSampleData: false,
     };
     setState((prev) => ({
@@ -276,12 +285,91 @@ export function App() {
     });
   };
 
+  // Cold Storage Inventory actions
+  const handleSaveInventoryItem = (
+    input: Omit<InventoryItem, 'id' | 'updatedAt'> & { id?: string }
+  ) => {
+    const nowIso = new Date().toISOString();
+    updateActiveUser((u) => {
+      if (input.id) {
+        return {
+          ...u,
+          inventory: u.inventory.map((it) =>
+            it.id === input.id ? { ...input, id: input.id, updatedAt: nowIso } : it
+          ),
+        };
+      }
+      const newItem: InventoryItem = {
+        ...input,
+        id: `inv-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        updatedAt: nowIso,
+      };
+      return {
+        ...u,
+        inventory: [newItem, ...u.inventory],
+      };
+    });
+  };
+
+  const handleDeleteInventoryItem = (id: string) => {
+    updateActiveUser((u) => ({
+      ...u,
+      inventory: u.inventory.filter((it) => it.id !== id),
+    }));
+  };
+
+  const handleAdjustInventoryQuantity = (id: string, delta: number) => {
+    const nowIso = new Date().toISOString();
+    updateActiveUser((u) => ({
+      ...u,
+      inventory: u.inventory.map((it) =>
+        it.id === id
+          ? { ...it, quantity: Math.max(0, it.quantity + delta), updatedAt: nowIso }
+          : it
+      ),
+    }));
+  };
+
+  const handlePullToFridge = (item: InventoryItem) => {
+    if (item.quantity <= 0) return;
+    const todayKey = toLocalDateKey(new Date());
+    const nowIso = new Date().toISOString();
+
+    updateActiveUser((u) => {
+      const updated = u.inventory.map((it) =>
+        it.id === item.id
+          ? { ...it, quantity: Math.max(0, it.quantity - 1), updatedAt: nowIso }
+          : it
+      );
+      const fridgeItem: InventoryItem = {
+        id: `inv-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        name: item.name,
+        form: 'reconstituted',
+        location: 'fridge',
+        quantity: 1,
+        strengthAmount: item.strengthAmount,
+        strengthUnit: item.strengthUnit,
+        batchNumber: item.batchNumber,
+        vendor: item.vendor,
+        expirationDate: item.expirationDate,
+        reconstitutedDate: todayKey,
+        notes: `Pulled from freezer on ${todayKey}`,
+        updatedAt: nowIso,
+      };
+      return {
+        ...u,
+        inventory: [fridgeItem, ...updated],
+      };
+    });
+  };
+
   const handleClearActiveUserData = () => {
     updateActiveUser((u) => ({
       ...u,
       protocols: [],
       logs: [],
       disabledSites: [],
+      inventory: [],
       isSampleData: false,
     }));
   };
@@ -342,7 +430,7 @@ export function App() {
                   id={`nav-${item.id}`}
                   type="button"
                   onClick={() => setActiveTab(item.id)}
-                  className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
                     active
                       ? 'bg-white dark:bg-slate-900 text-teal-700 dark:text-teal-300 shadow-xs'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
@@ -395,7 +483,7 @@ export function App() {
             <div className="flex items-center gap-2 text-teal-900 dark:text-teal-200">
               <Sparkles className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
               <span>
-                <strong>Sample Data Loaded:</strong> Viewing 2 demo protocols (BPC-157 &amp; Ipamorelin) and 10 days of sample logs for {activeUser.name}.
+                <strong>Sample Data Loaded:</strong> Viewing 2 demo protocols, cold storage vials, and 10 days of sample logs for {activeUser.name}.
               </span>
             </div>
             <button
@@ -449,6 +537,23 @@ export function App() {
           />
         )}
 
+        {activeTab === 'inventory' && (
+          <InventoryView
+            items={activeUser.inventory}
+            onAddItem={() => {
+              setEditingInventoryItem(null);
+              setInventoryModalOpen(true);
+            }}
+            onEditItem={(item) => {
+              setEditingInventoryItem(item);
+              setInventoryModalOpen(true);
+            }}
+            onDeleteItem={handleDeleteInventoryItem}
+            onAdjustQuantity={handleAdjustInventoryQuantity}
+            onPullToFridge={handlePullToFridge}
+          />
+        )}
+
         {activeTab === 'history' && (
           <HistoryView
             protocols={activeUser.protocols}
@@ -470,7 +575,7 @@ export function App() {
 
       {/* Mobile Bottom Navigation Bar */}
       <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md">
-        <div className="grid grid-cols-4 h-16">
+        <div className="grid grid-cols-5 h-16">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -479,7 +584,7 @@ export function App() {
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`flex flex-col items-center justify-center gap-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                className={`flex flex-col items-center justify-center gap-1 text-[10px] font-semibold transition-colors cursor-pointer ${
                   active
                     ? 'text-teal-600 dark:text-teal-400'
                     : 'text-slate-500 dark:text-slate-400'
@@ -504,6 +609,16 @@ export function App() {
         onSave={handleSaveProtocol}
         editingProtocol={editingProtocol}
         prefill={calculatorPrefill}
+      />
+
+      <InventoryModal
+        isOpen={inventoryModalOpen}
+        onClose={() => {
+          setInventoryModalOpen(false);
+          setEditingInventoryItem(null);
+        }}
+        editingItem={editingInventoryItem}
+        onSave={handleSaveInventoryItem}
       />
 
       <LogDoseModal

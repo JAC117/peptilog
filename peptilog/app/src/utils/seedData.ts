@@ -131,6 +131,57 @@ export function createSeedData(): AppState {
     };
   });
 
+  const futureDate = (daysAhead: number) => {
+    const d = new Date();
+    d.setDate(d.getDate() + daysAhead);
+    return toLocalDateKey(d);
+  };
+
+  const inventory: AppState['users'][number]['inventory'] = [
+    {
+      id: 'inv-bpc157-sample',
+      name: 'BPC-157',
+      form: 'lyophilized',
+      location: 'freezer',
+      quantity: 4,
+      strengthAmount: 5,
+      strengthUnit: 'mg',
+      batchNumber: 'BPC-2609',
+      vendor: 'Peptide Sciences',
+      expirationDate: futureDate(420),
+      notes: 'Freezer Box A · Top shelf (-20°C)',
+      updatedAt: today.toISOString(),
+    },
+    {
+      id: 'inv-ipa-sample',
+      name: 'Ipamorelin',
+      form: 'lyophilized',
+      location: 'freezer',
+      quantity: 1,
+      strengthAmount: 5,
+      strengthUnit: 'mg',
+      batchNumber: 'IPA-2604',
+      vendor: 'Peptide Sciences',
+      expirationDate: futureDate(22),
+      notes: 'Last lyophilized vial in Freezer Box A',
+      updatedAt: today.toISOString(),
+    },
+    {
+      id: 'inv-bac-sample',
+      name: 'Bacteriostatic Water (0.9% BA)',
+      form: 'diluent',
+      location: 'fridge',
+      quantity: 2,
+      strengthAmount: 30,
+      strengthUnit: 'mL',
+      batchNumber: 'HOSP-8812',
+      vendor: 'Hospira',
+      expirationDate: futureDate(300),
+      notes: 'Fridge door rack (2–8°C)',
+      updatedAt: today.toISOString(),
+    },
+  ];
+
   const defaultUserId = 'user-default';
   return {
     users: [
@@ -141,6 +192,7 @@ export function createSeedData(): AppState {
         protocols,
         logs,
         disabledSites: [],
+        inventory,
         isSampleData: true,
       },
     ],
