@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   Calculator,
@@ -16,10 +16,17 @@ import type {
   DoseLog,
   InjectionZoneId,
   Protocol,
+  UserProfile,
 } from './types';
 import { toMg } from './utils/calculations';
 import { toLocalDateKey } from './utils/schedule';
-import { loadAppState, saveAppState } from './utils/storage';
+import {
+  fetchRemoteState,
+  loadAppState,
+  saveAppState,
+  saveRemoteState,
+  type ImportedData,
+} from './utils/storage';
 import { BodyMap } from './components/BodyMap';
 import { CalculatorView } from './components/CalculatorView';
 import { DashboardView } from './components/DashboardView';
@@ -27,6 +34,7 @@ import { HistoryView } from './components/HistoryView';
 import { LogDoseModal } from './components/LogDoseModal';
 import { ProtocolModal } from './components/ProtocolModal';
 import { SettingsModal } from './components/SettingsModal';
+import { UserSwitcher } from './components/UserSwitcher';
 
 type TabId = 'dashboard' | 'calculator' | 'sites' | 'history';
 
@@ -40,6 +48,7 @@ const NAV_ITEMS: Array<{ id: TabId; label: string; icon: React.ComponentType<{ c
 export function App() {
   const [state, setState] = useState<AppState>(() => loadAppState());
   const [activeTab, setActiveTab] = useState<TabId>('dashboard');
+  const remoteHydratedRef = useRef(false);
 
   // Modals
   const [protocolModalOpen, setProtocolModalOpen] = useState(false);
@@ -54,9 +63,30 @@ export function App() {
 
   const [settingsOpen, setSettingsOpen] = useState(false);
 
-  // Persist to localStorage and sync dark class on <html>
+  const activeUser: UserProfile =
+    state.users.find((u) => u.id === state.activeUserId) ?? state.users[0];
+
+  // Hydrate from Home Assistant add-on persistent /data storage if available
+  useEffect(() => {
+    let cancelled = false;
+    fetchRemoteState().then((remote) => {
+      if (cancelled) return;
+      remoteHydratedRef.current = true;
+      if (remote) {
+        setState(remote);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Persist to localStorage (+ Home Assistant /data API) and sync dark class on <html>
   useEffect(() => {
     saveAppState(state);
+    if (remoteHydratedRef.current) {
+      void saveRemoteState(state);
+    }
     const root = document.documentElement;
     if (state.theme === 'dark') {
       root.classList.add('dark');
@@ -65,6 +95,15 @@ export function App() {
     }
   }, [state]);
 
+  const updateActiveUser = (updater: (user: UserProfile) => UserProfile) => {
+    setState((prev) => ({
+      ...prev,
+      users: prev.users.map((u) =>
+        u.id === prev.activeUserId ? updater(u) : u
+      ),
+    }));
+  };
+
   const toggleTheme = () => {
     setState((prev) => ({
       ...prev,
@@ -72,12 +111,58 @@ export function App() {
     }));
   };
 
-  const handleSaveProtocol = (input: Omit<Protocol, 'id'> & { id?: string }) => {
+  // User profile actions
+  const handleSelectUser = (userId: string) => {
+    setState((prev) => ({ ...prev, activeUserId: userId }));
+  };
+
+  const handleAddUser = (name: string, avatarColor: string) => {
+    const newUser: UserProfile = {
+      id: `user-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name,
+      avatarColor,
+      protocols: [],
+      logs: [],
+      disabledSites: [],
+      isSampleData: false,
+    };
+    setState((prev) => ({
+      ...prev,
+      users: [...prev.users, newUser],
+      activeUserId: newUser.id,
+    }));
+  };
+
+  const handleRenameUser = (userId: string, name: string, avatarColor: string) => {
+    setState((prev) => ({
+      ...prev,
+      users: prev.users.map((u) =>
+        u.id === userId ? { ...u, name, avatarColor } : u
+      ),
+    }));
+  };
+
+  const handleDeleteUser = (userId: string) => {
     setState((prev) => {
+      if (prev.users.length <= 1) return prev;
+      const remaining = prev.users.filter((u) => u.id !== userId);
+      const nextActiveId =
+        prev.activeUserId === userId ? remaining[0].id : prev.activeUserId;
+      return {
+        ...prev,
+        users: remaining,
+        activeUserId: nextActiveId,
+      };
+    });
+  };
+
+  // Protocol & Log actions (scoped to activeUser)
+  const handleSaveProtocol = (input: Omit<Protocol, 'id'> & { id?: string }) => {
+    updateActiveUser((u) => {
       if (input.id) {
         return {
-          ...prev,
-          protocols: prev.protocols.map((p) =>
+          ...u,
+          protocols: u.protocols.map((p) =>
             p.id === input.id ? { ...input, id: input.id } : p
           ),
         };
@@ -87,24 +172,24 @@ export function App() {
         id: `proto-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       };
       return {
-        ...prev,
-        protocols: [newProtocol, ...prev.protocols],
+        ...u,
+        protocols: [newProtocol, ...u.protocols],
       };
     });
     setActiveTab('dashboard');
   };
 
   const handleDeleteProtocol = (id: string) => {
-    setState((prev) => ({
-      ...prev,
-      protocols: prev.protocols.filter((p) => p.id !== id),
+    updateActiveUser((u) => ({
+      ...u,
+      protocols: u.protocols.filter((p) => p.id !== id),
     }));
   };
 
   const handleToggleProtocolActive = (id: string) => {
-    setState((prev) => ({
-      ...prev,
-      protocols: prev.protocols.map((p) =>
+    updateActiveUser((u) => ({
+      ...u,
+      protocols: u.protocols.map((p) =>
         p.id === id ? { ...p, active: !p.active } : p
       ),
     }));
@@ -112,9 +197,9 @@ export function App() {
 
   const handleReconstituteNewVial = (id: string) => {
     const todayKey = toLocalDateKey(new Date());
-    setState((prev) => ({
-      ...prev,
-      protocols: prev.protocols.map((p) =>
+    updateActiveUser((u) => ({
+      ...u,
+      protocols: u.protocols.map((p) =>
         p.id === id
           ? { ...p, remainingMg: p.vialQuantityMg, reconstitutedDate: todayKey }
           : p
@@ -161,10 +246,10 @@ export function App() {
       notes,
     };
 
-    setState((prev) => ({
-      ...prev,
-      logs: [newLog, ...prev.logs],
-      protocols: prev.protocols.map((p) =>
+    updateActiveUser((u) => ({
+      ...u,
+      logs: [newLog, ...u.logs],
+      protocols: u.protocols.map((p) =>
         p.id === protocol.id
           ? { ...p, remainingMg: Math.max(0, Number((p.remainingMg - doseMg).toFixed(4))) }
           : p
@@ -173,27 +258,27 @@ export function App() {
   };
 
   const handleDeleteLog = (logId: string) => {
-    setState((prev) => ({
-      ...prev,
-      logs: prev.logs.filter((l) => l.id !== logId),
+    updateActiveUser((u) => ({
+      ...u,
+      logs: u.logs.filter((l) => l.id !== logId),
     }));
   };
 
   const handleToggleDisableSite = (siteId: InjectionZoneId) => {
-    setState((prev) => {
-      const exists = prev.disabledSites.includes(siteId);
+    updateActiveUser((u) => {
+      const exists = u.disabledSites.includes(siteId);
       return {
-        ...prev,
+        ...u,
         disabledSites: exists
-          ? prev.disabledSites.filter((s) => s !== siteId)
-          : [...prev.disabledSites, siteId],
+          ? u.disabledSites.filter((s) => s !== siteId)
+          : [...u.disabledSites, siteId],
       };
     });
   };
 
-  const handleClearSampleData = () => {
-    setState((prev) => ({
-      ...prev,
+  const handleClearActiveUserData = () => {
+    updateActiveUser((u) => ({
+      ...u,
       protocols: [],
       logs: [],
       disabledSites: [],
@@ -201,16 +286,22 @@ export function App() {
     }));
   };
 
-  const handleImportData = (
-    data: Pick<AppState, 'protocols' | 'logs' | 'disabledSites'>
-  ) => {
-    setState((prev) => ({
-      ...prev,
-      protocols: data.protocols,
-      logs: data.logs,
-      disabledSites: data.disabledSites,
-      isSampleData: false,
-    }));
+  const handleImportData = (data: ImportedData) => {
+    if (data.kind === 'multi') {
+      setState((prev) => ({
+        ...prev,
+        users: data.users,
+        activeUserId: data.activeUserId,
+      }));
+    } else {
+      updateActiveUser((u) => ({
+        ...u,
+        protocols: data.protocols,
+        logs: data.logs,
+        disabledSites: data.disabledSites,
+        isSampleData: false,
+      }));
+    }
   };
 
   const handleSaveFromCalculator = (prefill: CalculatorPrefill) => {
@@ -223,7 +314,7 @@ export function App() {
     <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-[#0b1120] text-slate-900 dark:text-slate-100">
       {/* Top Clinical Navigation Bar */}
       <header className="sticky top-0 z-30 border-b border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
           {/* Brand */}
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-xl bg-teal-600 flex items-center justify-center text-white font-mono font-bold text-sm shadow-xs">
@@ -266,6 +357,14 @@ export function App() {
 
           {/* Right Utility Controls */}
           <div className="flex items-center gap-2">
+            <UserSwitcher
+              users={state.users}
+              activeUser={activeUser}
+              onSelectUser={handleSelectUser}
+              onAddUser={handleAddUser}
+              onRenameUser={handleRenameUser}
+              onDeleteUser={handleDeleteUser}
+            />
             <button
               id="btn-theme-toggle"
               type="button"
@@ -290,19 +389,19 @@ export function App() {
       </header>
 
       {/* Sample Data Banner */}
-      {state.isSampleData && (
+      {activeUser.isSampleData && (
         <div className="bg-teal-50 dark:bg-teal-950/50 border-b border-teal-200/80 dark:border-teal-800/60">
           <div className="max-w-6xl mx-auto px-4 sm:px-6 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2 text-teal-900 dark:text-teal-200">
               <Sparkles className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
               <span>
-                <strong>Sample Data Loaded:</strong> Viewing 2 demo protocols (BPC-157 &amp; Ipamorelin) and 10 days of sample logs.
+                <strong>Sample Data Loaded:</strong> Viewing 2 demo protocols (BPC-157 &amp; Ipamorelin) and 10 days of sample logs for {activeUser.name}.
               </span>
             </div>
             <button
               id="btn-clear-sample-data"
               type="button"
-              onClick={handleClearSampleData}
+              onClick={handleClearActiveUserData}
               className="px-3 py-1 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-semibold transition-colors self-start sm:self-auto shrink-0 cursor-pointer"
             >
               Clear Sample Data
@@ -315,9 +414,9 @@ export function App() {
       <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 pb-24 md:pb-10">
         {activeTab === 'dashboard' && (
           <DashboardView
-            protocols={state.protocols}
-            logs={state.logs}
-            disabledSites={state.disabledSites}
+            protocols={activeUser.protocols}
+            logs={activeUser.logs}
+            disabledSites={activeUser.disabledSites}
             onOpenNewProtocol={() => {
               setEditingProtocol(null);
               setCalculatorPrefill(null);
@@ -344,16 +443,16 @@ export function App() {
 
         {activeTab === 'sites' && (
           <BodyMap
-            logs={state.logs}
-            disabledSites={state.disabledSites}
+            logs={activeUser.logs}
+            disabledSites={activeUser.disabledSites}
             onToggleDisableSite={handleToggleDisableSite}
           />
         )}
 
         {activeTab === 'history' && (
           <HistoryView
-            protocols={state.protocols}
-            logs={state.logs}
+            protocols={activeUser.protocols}
+            logs={activeUser.logs}
             onDeleteLog={handleDeleteLog}
           />
         )}
@@ -413,8 +512,8 @@ export function App() {
         protocol={logModalTarget?.protocol ?? null}
         slotIndex={logModalTarget?.slotIndex}
         slotLabel={logModalTarget?.slotLabel}
-        logs={state.logs}
-        disabledSites={state.disabledSites}
+        logs={activeUser.logs}
+        disabledSites={activeUser.disabledSites}
         onConfirm={handleConfirmLogDose}
       />
 
@@ -422,8 +521,9 @@ export function App() {
         isOpen={settingsOpen}
         onClose={() => setSettingsOpen(false)}
         state={state}
+        activeUser={activeUser}
         onImportData={handleImportData}
-        onClearAllData={handleClearSampleData}
+        onClearActiveUserData={handleClearActiveUserData}
       />
     </div>
   );

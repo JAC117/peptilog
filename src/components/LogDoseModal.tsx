@@ -57,7 +57,7 @@ export const LogDoseModal: React.FC<LogDoseModalProps> = ({
   disabledSites,
   onConfirm,
 }) => {
-  const [siteId, setSiteId] = useState<InjectionZoneId>('abd-lu-outer');
+  const [siteId, setSiteId] = useState<InjectionZoneId>('abd-lu');
   const [sitePickerMode, setSitePickerMode] = useState<'list' | 'map'>('list');
   const [mapViewSide, setMapViewSide] = useState<'front' | 'back'>('front');
   const [timestampLocal, setTimestampLocal] = useState<string>('');
@@ -78,7 +78,7 @@ export const LogDoseModal: React.FC<LogDoseModalProps> = ({
 
   useEffect(() => {
     if (!isOpen || !protocol) return;
-    const initialSite = recommended?.meta.id ?? 'abd-lu-outer';
+    const initialSite = recommended?.meta.id ?? 'abd-lu';
     setSiteId(initialSite);
     setMapViewSide(ZONE_MAP[initialSite]?.view === 'back' ? 'back' : 'front');
     setTimestampLocal(toDatetimeLocalValue(new Date()));

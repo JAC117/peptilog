@@ -55,13 +55,13 @@ export const AnatomicalSvg: React.FC<AnatomicalSvgProps> = ({
 }) => {
   const getZoneFillOpacity = (id: InjectionZoneId) => {
     if (selectedZoneId === id) return 0.92;
-    if (zoneStates[id].disabled) return 0.28;
+    if (zoneStates[id]?.disabled) return 0.28;
     return 0.65;
   };
 
   const renderZoneProps = (id: InjectionZoneId) => {
     const st = zoneStates[id];
-    const colors = STATUS_COLORS[st.status];
+    const colors = STATUS_COLORS[st?.status ?? 'ready'];
     const isRecommended = recommendedZoneId === id;
     const isSelected = selectedZoneId === id;
     return {
@@ -88,7 +88,7 @@ export const AnatomicalSvg: React.FC<AnatomicalSvgProps> = ({
       >
         <circle cx="160" cy="42" r="24" />
         <path d="M148,64 L148,80 L172,80 L172,64 Z" />
-        <path d="M148,80 L110,88 C94,92 84,104 80,124 L64,225 C62,235 72,240 80,235 L98,150 L105,155 L108,245 L102,300 L106,445 C107,454 126,454 128,445 L146,320 L160,305 L174,320 L192,445 C194,454 213,454 214,445 L218,300 L212,245 L215,155 L222,150 L240,235 C248,240 258,235 256,225 L240,124 C236,104 226,92 210,88 L172,80 Z" />
+        <path d="M148,80 L110,88 C94,92 84,104 80,124 L64,225 C62,235 72,240 80,235 L98,150 L105,155 L108,245 L100,300 L106,445 C107,454 126,454 128,445 L148,320 L160,305 L172,320 L192,445 C194,454 213,454 214,445 L220,300 L212,245 L215,155 L222,150 L240,235 C248,240 258,235 256,225 L240,124 C236,104 226,92 210,88 L172,80 Z" />
       </g>
 
       {viewSide === 'front' ? (
@@ -100,7 +100,7 @@ export const AnatomicalSvg: React.FC<AnatomicalSvgProps> = ({
             textAnchor="middle"
             className="fill-slate-400 dark:fill-slate-500 text-[8px] font-semibold uppercase tracking-widest"
           >
-            Abdomen Grid
+            Abdomen (4 Zones)
           </text>
 
           {/* Deltoids */}
@@ -111,46 +111,57 @@ export const AnatomicalSvg: React.FC<AnatomicalSvgProps> = ({
             <title>Right Deltoid</title>
           </ellipse>
 
-          {/* Abdomen 8 Sub-Zones */}
-          <rect x="115" y="172" width="19" height="32" rx="4" {...renderZoneProps('abd-ru-outer')}>
-            <title>Right Upper Abdomen (Outer)</title>
+          {/* Abdomen 4 Quadrants */}
+          <rect x="118" y="172" width="38" height="34" rx="5" {...renderZoneProps('abd-ru')}>
+            <title>Right Upper Abdomen</title>
           </rect>
-          <rect x="137" y="172" width="19" height="32" rx="4" {...renderZoneProps('abd-ru-inner')}>
-            <title>Right Upper Abdomen (Inner)</title>
+          <rect x="164" y="172" width="38" height="34" rx="5" {...renderZoneProps('abd-lu')}>
+            <title>Left Upper Abdomen</title>
           </rect>
-          <rect x="164" y="172" width="19" height="32" rx="4" {...renderZoneProps('abd-lu-inner')}>
-            <title>Left Upper Abdomen (Inner)</title>
+          <rect x="118" y="218" width="38" height="34" rx="5" {...renderZoneProps('abd-rl')}>
+            <title>Right Lower Abdomen</title>
           </rect>
-          <rect x="186" y="172" width="19" height="32" rx="4" {...renderZoneProps('abd-lu-outer')}>
-            <title>Left Upper Abdomen (Outer)</title>
-          </rect>
-
-          <rect x="115" y="218" width="19" height="32" rx="4" {...renderZoneProps('abd-rl-outer')}>
-            <title>Right Lower Abdomen (Outer)</title>
-          </rect>
-          <rect x="137" y="218" width="19" height="32" rx="4" {...renderZoneProps('abd-rl-inner')}>
-            <title>Right Lower Abdomen (Inner)</title>
-          </rect>
-          <rect x="164" y="218" width="19" height="32" rx="4" {...renderZoneProps('abd-ll-inner')}>
-            <title>Left Lower Abdomen (Inner)</title>
-          </rect>
-          <rect x="186" y="218" width="19" height="32" rx="4" {...renderZoneProps('abd-ll-outer')}>
-            <title>Left Lower Abdomen (Outer)</title>
+          <rect x="164" y="218" width="38" height="34" rx="5" {...renderZoneProps('abd-ll')}>
+            <title>Left Lower Abdomen</title>
           </rect>
 
-          {/* Outer Thighs */}
-          <path
-            d="M106,295 C103,320 104,352 108,372 L126,370 C125,345 124,318 125,295 Z"
-            {...renderZoneProps('thigh-r')}
+          {/* Thighs (4 locations per leg: 2x2 grid each) */}
+          <text
+            x="160"
+            y="282"
+            textAnchor="middle"
+            className="fill-slate-400 dark:fill-slate-500 text-[8px] font-semibold uppercase tracking-widest"
           >
-            <title>Right Outer Thigh</title>
-          </path>
-          <path
-            d="M214,295 C217,320 216,352 212,372 L194,370 C195,345 196,318 195,295 Z"
-            {...renderZoneProps('thigh-l')}
-          >
-            <title>Left Outer Thigh</title>
-          </path>
+            Thighs (4 / Leg)
+          </text>
+
+          {/* Right Thigh (viewer's left: outer = left col, inner = right col) */}
+          <rect x="104" y="290" width="19" height="38" rx="4" {...renderZoneProps('thigh-r-uo')}>
+            <title>Right Thigh (Upper Outer)</title>
+          </rect>
+          <rect x="126" y="290" width="19" height="38" rx="4" {...renderZoneProps('thigh-r-ui')}>
+            <title>Right Thigh (Upper Inner)</title>
+          </rect>
+          <rect x="104" y="332" width="19" height="38" rx="4" {...renderZoneProps('thigh-r-lo')}>
+            <title>Right Thigh (Lower Outer)</title>
+          </rect>
+          <rect x="126" y="332" width="19" height="38" rx="4" {...renderZoneProps('thigh-r-li')}>
+            <title>Right Thigh (Lower Inner)</title>
+          </rect>
+
+          {/* Left Thigh (viewer's right: inner = left col, outer = right col) */}
+          <rect x="175" y="290" width="19" height="38" rx="4" {...renderZoneProps('thigh-l-ui')}>
+            <title>Left Thigh (Upper Inner)</title>
+          </rect>
+          <rect x="197" y="290" width="19" height="38" rx="4" {...renderZoneProps('thigh-l-uo')}>
+            <title>Left Thigh (Upper Outer)</title>
+          </rect>
+          <rect x="175" y="332" width="19" height="38" rx="4" {...renderZoneProps('thigh-l-li')}>
+            <title>Left Thigh (Lower Inner)</title>
+          </rect>
+          <rect x="197" y="332" width="19" height="38" rx="4" {...renderZoneProps('thigh-l-lo')}>
+            <title>Left Thigh (Lower Outer)</title>
+          </rect>
 
           <text x="58" y="340" textAnchor="middle" className="fill-slate-400 text-[9px] font-semibold">
             R

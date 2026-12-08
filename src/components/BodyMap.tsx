@@ -30,7 +30,7 @@ export const BodyMap: React.FC<BodyMapProps> = ({
 }) => {
   const [viewSide, setViewSide] = useState<'front' | 'back'>('front');
   const [routeFilter, setRouteFilter] = useState<'All' | Route>('All');
-  const [selectedZoneId, setSelectedZoneId] = useState<InjectionZoneId>('abd-lu-outer');
+  const [selectedZoneId, setSelectedZoneId] = useState<InjectionZoneId>('abd-lu');
 
   const zoneStates = useMemo(
     () => computeZoneStates(logs, disabledSites),

@@ -8,17 +8,15 @@ export type FrequencyType =
   | 'specific_days'
   | 'cycling';
 
+export type ThighQuadrant = 'uo' | 'ui' | 'lo' | 'li';
+
 export type InjectionZoneId =
-  | 'abd-lu-outer'
-  | 'abd-lu-inner'
-  | 'abd-ru-inner'
-  | 'abd-ru-outer'
-  | 'abd-ll-outer'
-  | 'abd-ll-inner'
-  | 'abd-rl-inner'
-  | 'abd-rl-outer'
-  | 'thigh-l'
-  | 'thigh-r'
+  | 'abd-lu'
+  | 'abd-ru'
+  | 'abd-ll'
+  | 'abd-rl'
+  | `thigh-l-${ThighQuadrant}`
+  | `thigh-r-${ThighQuadrant}`
   | 'glute-l'
   | 'glute-r'
   | 'delt-l'
@@ -64,11 +62,19 @@ export interface DoseLog {
   notes?: string;
 }
 
-export interface AppState {
+export interface UserProfile {
+  id: string;
+  name: string;
+  avatarColor: string;
   protocols: Protocol[];
   logs: DoseLog[];
   disabledSites: InjectionZoneId[];
   isSampleData: boolean;
+}
+
+export interface AppState {
+  users: UserProfile[];
+  activeUserId: string;
   theme: 'light' | 'dark';
 }
 
