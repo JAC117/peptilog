@@ -218,14 +218,14 @@ export function exportStateAsJson(state: AppState): void {
   const payload = {
     version: 2,
     exportedAt: new Date().toISOString(),
-    app: 'PeptiLog',
+    app: 'PepiLog',
     data: {
       users: state.users,
       activeUserId: state.activeUserId,
     },
   };
   const dateStr = new Date().toISOString().slice(0, 10);
-  downloadFile(JSON.stringify(payload, null, 2), `peptilog-backup-${dateStr}.json`, 'application/json');
+  downloadFile(JSON.stringify(payload, null, 2), `pepilog-backup-${dateStr}.json`, 'application/json');
 }
 
 export function exportLogsAsCsv(logs: DoseLog[], userName?: string): void {
@@ -266,7 +266,7 @@ export function exportLogsAsCsv(logs: DoseLog[], userName?: string): void {
   const csv = [headers.join(','), ...rows.map((r) => r.map(escapeCsv).join(','))].join('\n');
   const dateStr = new Date().toISOString().slice(0, 10);
   const slug = userName ? `-${userName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}` : '';
-  downloadFile(csv, `peptilog${slug}-logs-${dateStr}.csv`, 'text/csv;charset=utf-8;');
+  downloadFile(csv, `pepilog${slug}-logs-${dateStr}.csv`, 'text/csv;charset=utf-8;');
 }
 
 export type ImportedData =

@@ -1,4 +1,4 @@
-# PeptiLog Home Assistant Add-on
+# PepiLog Home Assistant Add-on
 
 A privacy-first web application for tracking peptide protocols, calculating reconstitution dosages with a visual U-100 syringe aid, rotating injection sites on an interactive anatomical body map, and managing multiple local user profiles.
 
@@ -10,8 +10,8 @@ A privacy-first web application for tracking peptide protocols, calculating reco
    ```text
    https://github.com/JAC117/peptilog#ha-addon
    ```
-4. Refresh the Add-on Store, select **PeptiLog**, and click **Install**.
-5. Start the add-on and enable **Show in sidebar** to open PeptiLog directly via Home Assistant Ingress.
+4. Refresh the Add-on Store, select **PepiLog**, and click **Install**.
+5. Start the add-on and enable **Show in sidebar** to open PepiLog directly via Home Assistant Ingress.
 
 ## Configuration
 
@@ -27,4 +27,4 @@ A privacy-first web application for tracking peptide protocols, calculating reco
 
 ## Disclaimer
 
-PeptiLog is for personal record-keeping and educational calculation purposes only and does not constitute medical advice, diagnosis, or treatment.
+PepiLog is for personal record-keeping and educational calculation purposes only and does not constitute medical advice, diagnosis, or treatment.

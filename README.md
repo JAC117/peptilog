@@ -1,4 +1,4 @@
-# PeptiLog
+# PepiLog
 
 A responsive, privacy-first web application and self-contained Home Assistant Add-on for tracking peptide protocols, calculating reconstitution dosages, managing cold storage inventory, and rotating injection sites.
 
@@ -21,7 +21,7 @@ The `peptilog/` directory in this repository is a self-contained Home Assistant 
 
 #### Option A: Local Add-on (Recommended for Private Repositories)
 
-Because Home Assistant Supervisor cannot pull private GitHub repositories without public access, install PeptiLog as a local add-on:
+Because Home Assistant Supervisor cannot pull private GitHub repositories without public access, install PepiLog as a local add-on:
 
 1. Copy the [`peptilog/`](./peptilog) folder from this repository into `/addons/peptilog` on your Home Assistant host (via the **Samba share**, **SSH & Web Terminal**, or **Studio Code Server** add-on):
    ```bash
@@ -31,7 +31,7 @@ Because Home Assistant Supervisor cannot pull private GitHub repositories withou
    ```
 2. In Home Assistant, go to **Settings → Add-ons → Add-on Store**.
 3. Click the three-dot menu (**⋮**) in the top-right corner and select **Check for updates** (or **Reload**).
-4. Scroll to the **Local add-ons** section, click **PeptiLog**, and select **Install**.
+4. Scroll to the **Local add-ons** section, click **PepiLog**, and select **Install**.
 
 #### Option B: Custom Add-on Repository (Public Repository)
 
@@ -42,13 +42,13 @@ If the repository is public:
 3. Add the repository URL:
    - Default branch: `https://github.com/JAC117/peptilog`
    - Specific branch: `https://github.com/JAC117/peptilog#ha-addon`
-4. Refresh the Add-on Store, select **PeptiLog**, and click **Install**.
+4. Refresh the Add-on Store, select **PepiLog**, and click **Install**.
 
 ---
 
 ### Add-on Configuration
 
-Open the **PeptiLog** add-on page and go to the **Configuration** tab:
+Open the **PepiLog** add-on page and go to the **Configuration** tab:
 
 ```yaml
 persist_on_server: true
@@ -56,7 +56,7 @@ persist_on_server: true
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `persist_on_server` | `bool` | `true` | When `true`, PeptiLog saves all user profiles, protocols, cold storage inventory, and logs to `/data/peptilog-state.json` inside the add-on's persistent volume. Data is automatically included in Home Assistant backups and stays synced across all devices on your local network. Set to `false` to keep data strictly inside each browser's `localStorage`. |
+| `persist_on_server` | `bool` | `true` | When `true`, PepiLog saves all user profiles, protocols, cold storage inventory, and logs to `/data/peptilog-state.json` inside the add-on's persistent volume. Data is automatically included in Home Assistant backups and stays synced across all devices on your local network. Set to `false` to keep data strictly inside each browser's `localStorage`. |
 
 ---
 
@@ -64,23 +64,23 @@ persist_on_server: true
 
 1. **Sidebar / Ingress (Default):**
    - On the add-on's **Info** tab, enable **Start on boot**, **Watchdog**, and **Show in sidebar**.
-   - Click **Start**, then click **Open Web UI** (or the **PeptiLog** needle icon in your Home Assistant sidebar).
+   - Click **Start**, then click **Open Web UI** (or the **PepiLog** needle icon in your Home Assistant sidebar).
    - Ingress routes traffic securely through Home Assistant's authentication without exposing any extra ports.
 2. **Optional Direct LAN Access:**
    - Under **Configuration → Network**, port `8099/tcp` is disabled (`null`) by default.
-   - To access PeptiLog directly at `http://<home-assistant-ip>:8099` outside of Ingress, enter `8099` (or your preferred host port) and restart the add-on.
+   - To access PepiLog directly at `http://<home-assistant-ip>:8099` outside of Ingress, enter `8099` (or your preferred host port) and restart the add-on.
 
 ---
 
 ### Backups & Updating the Add-on
 
-- **Automatic Backups:** With `persist_on_server: true`, `/data/peptilog-state.json` is automatically captured whenever Home Assistant creates a full or partial backup of the PeptiLog add-on.
+- **Automatic Backups:** With `persist_on_server: true`, `/data/peptilog-state.json` is automatically captured whenever Home Assistant creates a full or partial backup of the PepiLog add-on.
 - **Manual Backups:** You can also export a full multi-user JSON backup or per-user CSV log directly from the **Data** modal inside the app.
 - **Syncing App Changes into the Add-on:** After modifying source files in the root `src/` directory, run:
   ```bash
   ./scripts/sync-ha-addon.sh
   ```
-  Then rebuild the add-on in Home Assistant (**PeptiLog → Rebuild**).
+  Then rebuild the add-on in Home Assistant (**PepiLog → Rebuild**).
 
 ---
 
@@ -101,4 +101,4 @@ npm run build
 
 ## Disclaimer
 
-PeptiLog is for personal record-keeping and educational calculation purposes only and does not constitute medical advice, diagnosis, or treatment. Always consult a qualified healthcare professional.
+PepiLog is for personal record-keeping and educational calculation purposes only and does not constitute medical advice, diagnosis, or treatment. Always consult a qualified healthcare professional.

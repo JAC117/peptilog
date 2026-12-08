@@ -520,7 +520,7 @@ export function App() {
             </div>
             <div>
               <div className="text-base font-bold tracking-tight text-slate-900 dark:text-slate-100 leading-none">
-                PeptiLog
+                PepiLog
               </div>
               <div className="hidden sm:flex items-center gap-1 text-[10px] font-medium text-slate-400 mt-0.5">
                 <Lock className="w-2.5 h-2.5 text-teal-600 dark:text-teal-400" />
@@ -677,7 +677,7 @@ export function App() {
       <footer className="border-t border-slate-200/80 dark:border-slate-800/80 bg-white/60 dark:bg-slate-900/40 pb-20 md:pb-5">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-slate-400 dark:text-slate-500">
           <p>
-            PeptiLog is for personal record-keeping and educational calculation purposes only and does not constitute medical advice, diagnosis, or treatment. Always consult a qualified healthcare professional.
+            PepiLog is for personal record-keeping and educational calculation purposes only and does not constitute medical advice, diagnosis, or treatment. Always consult a qualified healthcare professional.
           </p>
           <span className="shrink-0 font-mono">
             {storageMode === 'ha-server'

@@ -169,7 +169,7 @@ const server = http.createServer(async (req, res) => {
         403,
         {
           error:
-            'Direct network access is disabled (ingress_only: true). Open PeptiLog through Home Assistant Ingress.',
+            'Direct network access is disabled (ingress_only: true). Open PepiLog through Home Assistant Ingress.',
         },
         req.method
       );
@@ -342,7 +342,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 function shutdown(signal) {
-  console.log(`[PeptiLog] Received ${signal}, shutting down gracefully...`);
+  console.log(`[PepiLog] Received ${signal}, shutting down gracefully...`);
   const forceTimer = setTimeout(() => process.exit(0), 3000);
   forceTimer.unref();
   server.close(() => {
@@ -355,7 +355,7 @@ process.on('SIGINT', () => shutdown('SIGINT'));
 
 server.listen(PORT, '0.0.0.0', () => {
   console.log(
-    `[PeptiLog] Home Assistant Add-on listening on http://0.0.0.0:${PORT} (persistence: ${
+    `[PepiLog] Home Assistant Add-on listening on http://0.0.0.0:${PORT} (persistence: ${
       persistOnServer ? STATE_FILE : 'disabled'
     }, ingressOnly: ${ingressOnly})`
   );

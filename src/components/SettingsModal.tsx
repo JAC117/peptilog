@@ -169,7 +169,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     Import Data (JSON)
                   </div>
                   <div className="text-xs text-slate-500 dark:text-slate-400">
-                    Restore from a previously exported PeptiLog backup
+                    Restore from a previously exported PepiLog backup
                   </div>
                 </div>
               </div>

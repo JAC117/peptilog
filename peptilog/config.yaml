@@ -1,4 +1,4 @@
-name: PeptiLog
+name: PepiLog
 version: "1.0.1"
 slug: peptilog
 description: Privacy-first peptide protocol tracker, reconstitution dosage calculator, and injection site rotation engine.
@@ -12,7 +12,7 @@ boot: auto
 ingress: true
 ingress_port: 8099
 panel_icon: mdi:needle
-panel_title: PeptiLog
+panel_title: PepiLog
 watchdog: "http://[HOST]:[PORT:8099]/api/health"
 ports:
   8099/tcp: null
