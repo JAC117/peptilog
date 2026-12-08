@@ -15,6 +15,7 @@ import {
   exportStateAsJson,
   parseImportedJson,
   type ImportedData,
+  type StorageMode,
 } from '../utils/storage';
 
 interface SettingsModalProps {
@@ -22,6 +23,7 @@ interface SettingsModalProps {
   onClose: () => void;
   state: AppState;
   activeUser: UserProfile;
+  storageMode: StorageMode;
   onImportData: (data: ImportedData) => void;
   onClearActiveUserData: () => void;
 }
@@ -31,6 +33,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onClose,
   state,
   activeUser,
+  storageMode,
   onImportData,
   onClearActiveUserData,
 }) => {
@@ -94,7 +97,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         <div className="p-6 space-y-5">
           {/* Privacy Callout */}
           <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-            <strong className="text-slate-900 dark:text-slate-100">100% Local Storage:</strong> All user profiles, protocols, vial inventory, and injection logs are stored exclusively in your browser&apos;s <code className="font-mono text-teal-700 dark:text-teal-300">localStorage</code>. Nothing is transmitted to external servers.
+            {storageMode === 'ha-server' ? (
+              <>
+                <strong className="text-slate-900 dark:text-slate-100">
+                  Home Assistant Local Storage:
+                </strong>{' '}
+                User profiles, protocols, vial inventory, and injection logs are persisted locally on your Home Assistant instance (<code className="font-mono text-teal-700 dark:text-teal-300">/data/peptilog-state.json</code>, included in Home Assistant backups) and cached in <code className="font-mono text-teal-700 dark:text-teal-300">localStorage</code>. Nothing is sent to external cloud servers.
+              </>
+            ) : (
+              <>
+                <strong className="text-slate-900 dark:text-slate-100">
+                  100% Browser Local Storage:
+                </strong>{' '}
+                All user profiles, protocols, vial inventory, and injection logs are stored exclusively in your browser&apos;s <code className="font-mono text-teal-700 dark:text-teal-300">localStorage</code>. Nothing is transmitted to external servers.
+              </>
+            )}
           </div>
 
           {feedback && (

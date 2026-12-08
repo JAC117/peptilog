@@ -4,12 +4,21 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DIST_DIR = path.join(__dirname, 'dist');
+const DIST_ROOT = path.resolve(__dirname, 'dist');
 const DATA_DIR = process.env.PEPTILOG_DATA_DIR || '/data';
 const STATE_FILE = path.join(DATA_DIR, 'peptilog-state.json');
 const OPTIONS_FILE = path.join(DATA_DIR, 'options.json');
 const PORT = Number(process.env.PORT || 8099);
 const MAX_BODY_BYTES = 10 * 1024 * 1024; // 10 MB
+
+// Home Assistant Supervisor Ingress proxy IP and local container loopback addresses
+const ALLOWED_INGRESS_IPS = new Set([
+  '172.30.32.2',
+  '::ffff:172.30.32.2',
+  '127.0.0.1',
+  '::1',
+  '::ffff:127.0.0.1',
+]);
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -26,6 +35,13 @@ const MIME_TYPES = {
   '.woff2': 'font/woff2',
 };
 
+class PayloadTooLargeError extends Error {
+  constructor() {
+    super('Payload too large');
+    this.name = 'PayloadTooLargeError';
+  }
+}
+
 function readAddonOptions() {
   try {
     if (fs.existsSync(OPTIONS_FILE)) {
@@ -34,128 +50,313 @@ function readAddonOptions() {
   } catch (err) {
     console.warn('Could not read /data/options.json, using defaults:', err.message);
   }
-  return { persist_on_server: true };
+  return { persist_on_server: true, ingress_only: true };
 }
 
 const options = readAddonOptions();
 const persistOnServer = options.persist_on_server !== false;
+const ingressOnly =
+  process.env.PEPTILOG_ALLOW_DIRECT === '1'
+    ? false
+    : options.ingress_only !== false;
 
-function sendJson(res, statusCode, payload) {
+function sendJson(res, statusCode, payload, method = 'GET') {
   const body = JSON.stringify(payload);
   res.writeHead(statusCode, {
     'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': Buffer.byteLength(body),
     'Cache-Control': 'no-store',
   });
-  res.end(body);
+  res.end(method === 'HEAD' ? undefined : body);
+}
+
+function sendText(res, statusCode, message, method = 'GET') {
+  res.writeHead(statusCode, {
+    'Content-Type': 'text/plain; charset=utf-8',
+    'Content-Length': Buffer.byteLength(message),
+    'Cache-Control': 'no-store',
+  });
+  res.end(method === 'HEAD' ? undefined : message);
 }
 
 function readRequestBody(req) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let total = 0;
+    let settled = false;
     req.on('data', (chunk) => {
+      if (settled) return;
       total += chunk.length;
       if (total > MAX_BODY_BYTES) {
-        reject(new Error('Payload too large'));
-        req.destroy();
+        settled = true;
+        reject(new PayloadTooLargeError());
+        req.resume();
         return;
       }
       chunks.push(chunk);
     });
-    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf-8')));
-    req.on('error', reject);
+    req.on('end', () => {
+      if (!settled) {
+        settled = true;
+        resolve(Buffer.concat(chunks).toString('utf-8'));
+      }
+    });
+    req.on('error', (err) => {
+      if (!settled) {
+        settled = true;
+        reject(err);
+      }
+    });
   });
 }
 
-function serveStaticFile(res, filePath) {
+function readPersistedState() {
+  if (!fs.existsSync(STATE_FILE)) {
+    return null;
+  }
+  const raw = fs.readFileSync(STATE_FILE, 'utf-8');
+  const parsed = JSON.parse(raw);
+  if (!parsed || !Array.isArray(parsed.users)) {
+    return null;
+  }
+  return {
+    users: parsed.users,
+    revision: typeof parsed.revision === 'number' && parsed.revision > 0 ? parsed.revision : 1,
+    updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date(0).toISOString(),
+  };
+}
+
+let writeQueue = Promise.resolve();
+let writeSeq = 0;
+
+function enqueueStateWrite(task) {
+  const next = writeQueue.then(task, task);
+  writeQueue = next.catch(() => {});
+  return next;
+}
+
+function serveStaticFile(res, filePath, urlPathname, method) {
   const ext = path.extname(filePath).toLowerCase();
   const contentType = MIME_TYPES[ext] || 'application/octet-stream';
-  const cacheControl =
-    ext === '.html' ? 'no-cache' : 'public, max-age=31536000, immutable';
+  let cacheControl = 'public, max-age=3600';
+  if (ext === '.html') {
+    cacheControl = 'no-cache';
+  } else if (urlPathname.startsWith('/assets/')) {
+    cacheControl = 'public, max-age=31536000, immutable';
+  }
+
   fs.readFile(filePath, (err, content) => {
     if (err) {
-      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-      res.end('Not Found');
+      sendText(res, 404, 'Not Found', method);
       return;
     }
     res.writeHead(200, {
       'Content-Type': contentType,
+      'Content-Length': content.length,
       'Cache-Control': cacheControl,
+      'X-Content-Type-Options': 'nosniff',
     });
-    res.end(content);
+    res.end(method === 'HEAD' ? undefined : content);
   });
 }
 
 const server = http.createServer(async (req, res) => {
-  const urlObj = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
-  const pathname = decodeURIComponent(urlObj.pathname);
-
-  // Health endpoint
-  if (pathname === '/api/health') {
-    return sendJson(res, 200, { ok: true, persistOnServer });
-  }
-
-  // Persistent state API backed by Home Assistant's /data volume
-  if (pathname === '/api/state') {
-    if (!persistOnServer) {
-      return sendJson(res, 404, { error: 'Server-side persistence disabled in add-on options' });
-    }
-
-    if (req.method === 'GET') {
-      try {
-        if (!fs.existsSync(STATE_FILE)) {
-          return sendJson(res, 404, { error: 'No saved state yet' });
-        }
-        const raw = fs.readFileSync(STATE_FILE, 'utf-8');
-        res.writeHead(200, {
-          'Content-Type': 'application/json; charset=utf-8',
-          'Cache-Control': 'no-store',
-        });
-        res.end(raw);
-      } catch (err) {
-        console.error('Error reading state file:', err);
-        sendJson(res, 500, { error: 'Failed to read state' });
-      }
+  try {
+    const remoteAddress = req.socket.remoteAddress || '';
+    if (ingressOnly && !ALLOWED_INGRESS_IPS.has(remoteAddress)) {
+      sendJson(
+        res,
+        403,
+        {
+          error:
+            'Direct network access is disabled (ingress_only: true). Open PeptiLog through Home Assistant Ingress.',
+        },
+        req.method
+      );
       return;
     }
 
-    if (req.method === 'PUT') {
-      try {
-        const body = await readRequestBody(req);
-        const parsed = JSON.parse(body);
-        if (!parsed || !Array.isArray(parsed.users)) {
-          return sendJson(res, 400, { error: 'Invalid state payload' });
-        }
-        fs.mkdirSync(DATA_DIR, { recursive: true });
-        const tmpFile = `${STATE_FILE}.tmp`;
-        fs.writeFileSync(tmpFile, JSON.stringify(parsed, null, 2), 'utf-8');
-        fs.renameSync(tmpFile, STATE_FILE);
-        return sendJson(res, 200, { ok: true });
-      } catch (err) {
-        console.error('Error saving state file:', err);
-        return sendJson(res, 400, { error: 'Failed to save state' });
-      }
+    let pathname;
+    try {
+      const urlObj = new URL(req.url || '/', 'http://localhost');
+      pathname = decodeURIComponent(urlObj.pathname);
+    } catch {
+      sendJson(res, 400, { error: 'Malformed request URL' }, req.method);
+      return;
     }
 
-    res.writeHead(405, { 'Content-Type': 'text/plain' });
-    res.end('Method Not Allowed');
-    return;
+    if (pathname.includes('\0')) {
+      sendJson(res, 400, { error: 'Invalid path' }, req.method);
+      return;
+    }
+
+    // Health endpoint (used by Home Assistant watchdog, Docker HEALTHCHECK, and frontend capability check)
+    if (pathname === '/api/health') {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        sendText(res, 405, 'Method Not Allowed', req.method);
+        return;
+      }
+      sendJson(res, 200, { ok: true, persistOnServer, ingressOnly }, req.method);
+      return;
+    }
+
+    // Persistent state API backed by Home Assistant's /data volume
+    if (pathname === '/api/state') {
+      if (!persistOnServer) {
+        sendJson(
+          res,
+          404,
+          { error: 'Server-side persistence disabled in add-on options' },
+          req.method
+        );
+        return;
+      }
+
+      if (req.method === 'GET' || req.method === 'HEAD') {
+        try {
+          const current = readPersistedState();
+          if (!current) {
+            sendJson(res, 404, { error: 'No saved state yet', revision: 0 }, req.method);
+            return;
+          }
+          sendJson(res, 200, current, req.method);
+        } catch (err) {
+          console.error('Error reading state file:', err);
+          sendJson(res, 500, { error: 'Failed to read state' }, req.method);
+        }
+        return;
+      }
+
+      if (req.method === 'PUT') {
+        let parsed;
+        try {
+          const body = await readRequestBody(req);
+          parsed = JSON.parse(body);
+        } catch (err) {
+          if (err instanceof PayloadTooLargeError) {
+            sendJson(res, 413, { error: 'State payload exceeds 10 MB limit' });
+            return;
+          }
+          sendJson(res, 400, { error: 'Invalid JSON request body' });
+          return;
+        }
+
+        if (!parsed || !Array.isArray(parsed.users) || parsed.users.length === 0) {
+          sendJson(res, 400, { error: 'Invalid state payload: non-empty users array required' });
+          return;
+        }
+
+        try {
+          const outcome = await enqueueStateWrite(() => {
+            const current = readPersistedState();
+            if (
+              current &&
+              typeof parsed.baseRevision === 'number' &&
+              parsed.baseRevision !== current.revision
+            ) {
+              return { conflict: true, state: current };
+            }
+
+            const nextRevision = (current ? current.revision : 0) + 1;
+            const updatedAt = new Date().toISOString();
+            const record = {
+              users: parsed.users,
+              revision: nextRevision,
+              updatedAt,
+            };
+
+            fs.mkdirSync(DATA_DIR, { recursive: true });
+            const tmpFile = `${STATE_FILE}.${process.pid}.${++writeSeq}.tmp`;
+            fs.writeFileSync(tmpFile, JSON.stringify(record, null, 2), 'utf-8');
+            fs.renameSync(tmpFile, STATE_FILE);
+            return { conflict: false, revision: nextRevision, updatedAt };
+          });
+
+          if (outcome.conflict) {
+            sendJson(res, 409, {
+              error: 'State was updated on another device',
+              state: outcome.state,
+            });
+            return;
+          }
+
+          sendJson(res, 200, {
+            ok: true,
+            revision: outcome.revision,
+            updatedAt: outcome.updatedAt,
+          });
+        } catch (err) {
+          console.error('Error saving state file:', err);
+          sendJson(res, 500, { error: 'Failed to save state to disk' });
+        }
+        return;
+      }
+
+      sendText(res, 405, 'Method Not Allowed', req.method);
+      return;
+    }
+
+    // Unknown API routes return 404 JSON rather than SPA HTML
+    if (pathname === '/api' || pathname.startsWith('/api/')) {
+      sendJson(res, 404, { error: 'API endpoint not found' }, req.method);
+      return;
+    }
+
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      sendText(res, 405, 'Method Not Allowed', req.method);
+      return;
+    }
+
+    // Static file resolution with strict root boundary check
+    const relativeTarget = pathname.replace(/^\/+/, '') || 'index.html';
+    const candidate = path.resolve(DIST_ROOT, relativeTarget);
+    const withinDist =
+      candidate === DIST_ROOT || candidate.startsWith(DIST_ROOT + path.sep);
+
+    if (!withinDist) {
+      sendText(res, 403, 'Forbidden', req.method);
+      return;
+    }
+
+    if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+      serveStaticFile(res, candidate, pathname, req.method);
+      return;
+    }
+
+    // Missing static assets (e.g. stale hashed JS/CSS chunks) should 404 instead of returning HTML
+    if (pathname.startsWith('/assets/') || path.extname(pathname) !== '') {
+      sendText(res, 404, 'Not Found', req.method);
+      return;
+    }
+
+    // SPA navigation fallback
+    serveStaticFile(res, path.join(DIST_ROOT, 'index.html'), '/index.html', req.method);
+  } catch (err) {
+    console.error('Unhandled request error:', err);
+    if (!res.headersSent) {
+      sendJson(res, 500, { error: 'Internal Server Error' });
+    } else {
+      res.end();
+    }
   }
-
-  // Static file resolution (prevent directory traversal)
-  const safeRelative = path.normalize(pathname).replace(/^(\.\.[/\\])+/, '');
-  const candidate = path.join(DIST_DIR, safeRelative === '/' ? 'index.html' : safeRelative);
-
-  if (candidate.startsWith(DIST_DIR) && fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
-    return serveStaticFile(res, candidate);
-  }
-
-  // SPA fallback
-  return serveStaticFile(res, path.join(DIST_DIR, 'index.html'));
 });
+
+function shutdown(signal) {
+  console.log(`[PeptiLog] Received ${signal}, shutting down gracefully...`);
+  const forceTimer = setTimeout(() => process.exit(0), 3000);
+  forceTimer.unref();
+  server.close(() => {
+    process.exit(0);
+  });
+}
+
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
 
 server.listen(PORT, '0.0.0.0', () => {
   console.log(
-    `[PeptiLog] Home Assistant Add-on listening on http://0.0.0.0:${PORT} (server persistence: ${persistOnServer ? STATE_FILE : 'disabled'})`
+    `[PeptiLog] Home Assistant Add-on listening on http://0.0.0.0:${PORT} (persistence: ${
+      persistOnServer ? STATE_FILE : 'disabled'
+    }, ingressOnly: ${ingressOnly})`
   );
 });
