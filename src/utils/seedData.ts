@@ -71,13 +71,13 @@ export function createSeedData(): AppState {
     slotIndex: number;
     notes?: string;
   }> = [
-    { daysAgo: 10, hour: 7, minute: 30, proto: 'bpc', siteId: 'abd-lu-outer', slotIndex: 0, notes: 'Fasted AM draw, zero irritation.' },
-    { daysAgo: 10, hour: 21, minute: 15, proto: 'bpc', siteId: 'abd-ru-outer', slotIndex: 1 },
-    { daysAgo: 10, hour: 22, minute: 0, proto: 'ipa', siteId: 'thigh-l', slotIndex: 0, notes: 'Deep sleep quality improved.' },
+    { daysAgo: 10, hour: 7, minute: 30, proto: 'bpc', siteId: 'abd-lu', slotIndex: 0, notes: 'Fasted AM draw, zero irritation.' },
+    { daysAgo: 10, hour: 21, minute: 15, proto: 'bpc', siteId: 'abd-ru', slotIndex: 1 },
+    { daysAgo: 10, hour: 22, minute: 0, proto: 'ipa', siteId: 'thigh-l-uo', slotIndex: 0, notes: 'Deep sleep quality improved.' },
 
-    { daysAgo: 9, hour: 7, minute: 45, proto: 'bpc', siteId: 'abd-ll-outer', slotIndex: 0 },
-    { daysAgo: 9, hour: 21, minute: 10, proto: 'bpc', siteId: 'abd-rl-outer', slotIndex: 1 },
-    { daysAgo: 9, hour: 22, minute: 5, proto: 'ipa', siteId: 'thigh-r', slotIndex: 0 },
+    { daysAgo: 9, hour: 7, minute: 45, proto: 'bpc', siteId: 'abd-ll', slotIndex: 0 },
+    { daysAgo: 9, hour: 21, minute: 10, proto: 'bpc', siteId: 'abd-rl', slotIndex: 1 },
+    { daysAgo: 9, hour: 22, minute: 5, proto: 'ipa', siteId: 'thigh-r-uo', slotIndex: 0 },
 
     { daysAgo: 8, hour: 8, minute: 0, proto: 'bpc', siteId: 'glute-l', slotIndex: 0, notes: 'Smooth SubQ pin.' },
     { daysAgo: 8, hour: 21, minute: 30, proto: 'bpc', siteId: 'glute-r', slotIndex: 1 },
@@ -85,32 +85,32 @@ export function createSeedData(): AppState {
     // Day 7 ago (missed PM BPC to show partial day on heatmap)
     { daysAgo: 7, hour: 7, minute: 50, proto: 'bpc', siteId: 'delt-l', slotIndex: 0, notes: 'Travel morning, missed evening dose.' },
 
-    { daysAgo: 6, hour: 7, minute: 30, proto: 'bpc', siteId: 'abd-lu-inner', slotIndex: 0 },
-    { daysAgo: 6, hour: 21, minute: 20, proto: 'bpc', siteId: 'abd-ru-inner', slotIndex: 1 },
+    { daysAgo: 6, hour: 7, minute: 30, proto: 'bpc', siteId: 'thigh-l-ui', slotIndex: 0 },
+    { daysAgo: 6, hour: 21, minute: 20, proto: 'bpc', siteId: 'thigh-r-ui', slotIndex: 1 },
     { daysAgo: 6, hour: 22, minute: 10, proto: 'ipa', siteId: 'delt-r', slotIndex: 0, notes: 'Fasted 2.5h before bed.' },
 
-    { daysAgo: 5, hour: 7, minute: 35, proto: 'bpc', siteId: 'abd-ll-inner', slotIndex: 0 },
-    { daysAgo: 5, hour: 21, minute: 15, proto: 'bpc', siteId: 'abd-rl-inner', slotIndex: 1 },
-    { daysAgo: 5, hour: 22, minute: 0, proto: 'ipa', siteId: 'thigh-l', slotIndex: 0 },
+    { daysAgo: 5, hour: 7, minute: 35, proto: 'bpc', siteId: 'thigh-l-lo', slotIndex: 0 },
+    { daysAgo: 5, hour: 21, minute: 15, proto: 'bpc', siteId: 'thigh-r-lo', slotIndex: 1 },
+    { daysAgo: 5, hour: 22, minute: 0, proto: 'ipa', siteId: 'thigh-l-li', slotIndex: 0 },
 
-    { daysAgo: 4, hour: 7, minute: 40, proto: 'bpc', siteId: 'abd-lu-outer', slotIndex: 0, notes: 'Mild transient redness, resolved in 15m.' },
-    { daysAgo: 4, hour: 21, minute: 0, proto: 'bpc', siteId: 'abd-ru-outer', slotIndex: 1 },
+    { daysAgo: 4, hour: 7, minute: 40, proto: 'bpc', siteId: 'abd-lu', slotIndex: 0, notes: 'Mild transient redness, resolved in 15m.' },
+    { daysAgo: 4, hour: 21, minute: 0, proto: 'bpc', siteId: 'abd-ru', slotIndex: 1 },
     { daysAgo: 4, hour: 22, minute: 15, proto: 'ipa', siteId: 'glute-l', slotIndex: 0 },
 
-    { daysAgo: 3, hour: 7, minute: 55, proto: 'bpc', siteId: 'thigh-r', slotIndex: 0 },
+    { daysAgo: 3, hour: 7, minute: 55, proto: 'bpc', siteId: 'thigh-r-li', slotIndex: 0 },
     { daysAgo: 3, hour: 21, minute: 10, proto: 'bpc', siteId: 'glute-r', slotIndex: 1 },
 
     // Last 72 hours (Red zones)
-    { daysAgo: 2, hour: 7, minute: 30, proto: 'bpc', siteId: 'abd-ll-outer', slotIndex: 0, notes: 'Fasted AM, shoulder feeling noticeably better.' },
-    { daysAgo: 2, hour: 21, minute: 20, proto: 'bpc', siteId: 'abd-rl-outer', slotIndex: 1 },
-    { daysAgo: 2, hour: 22, minute: 5, proto: 'ipa', siteId: 'abd-lu-inner', slotIndex: 0 },
+    { daysAgo: 2, hour: 7, minute: 30, proto: 'bpc', siteId: 'abd-ll', slotIndex: 0, notes: 'Fasted AM, shoulder feeling noticeably better.' },
+    { daysAgo: 2, hour: 21, minute: 20, proto: 'bpc', siteId: 'thigh-l-uo', slotIndex: 1 },
+    { daysAgo: 2, hour: 22, minute: 5, proto: 'ipa', siteId: 'thigh-r-uo', slotIndex: 0 },
 
-    { daysAgo: 1, hour: 7, minute: 45, proto: 'bpc', siteId: 'abd-ru-inner', slotIndex: 0 },
-    { daysAgo: 1, hour: 21, minute: 15, proto: 'bpc', siteId: 'abd-ll-inner', slotIndex: 1 },
+    { daysAgo: 1, hour: 7, minute: 45, proto: 'bpc', siteId: 'thigh-l-lo', slotIndex: 0 },
+    { daysAgo: 1, hour: 21, minute: 15, proto: 'bpc', siteId: 'thigh-r-lo', slotIndex: 1 },
     { daysAgo: 1, hour: 22, minute: 0, proto: 'ipa', siteId: 'delt-l', slotIndex: 0, notes: 'Pre-sleep fasted.' },
 
     // Today AM already logged so user sees both completed & pending slots on Today's Checklist
-    { daysAgo: 0, hour: Math.max(6, Math.min(8, today.getHours() - 1)), minute: 30, proto: 'bpc', siteId: 'abd-rl-inner', slotIndex: 0, notes: 'Morning fasted dose logged.' },
+    { daysAgo: 0, hour: Math.max(6, Math.min(8, today.getHours() - 1)), minute: 30, proto: 'bpc', siteId: 'abd-rl', slotIndex: 0, notes: 'Morning fasted dose logged.' },
   ];
 
   const logs: DoseLog[] = sampleEntries.map((entry, idx) => {
@@ -131,11 +131,72 @@ export function createSeedData(): AppState {
     };
   });
 
+  const futureDate = (daysAhead: number) => {
+    const d = new Date();
+    d.setDate(d.getDate() + daysAhead);
+    return toLocalDateKey(d);
+  };
+
+  const inventory: AppState['users'][number]['inventory'] = [
+    {
+      id: 'inv-bpc157-sample',
+      name: 'BPC-157',
+      form: 'lyophilized',
+      location: 'freezer',
+      quantity: 4,
+      strengthAmount: 5,
+      strengthUnit: 'mg',
+      batchNumber: 'BPC-2609',
+      vendor: 'Peptide Sciences',
+      expirationDate: futureDate(420),
+      notes: 'Freezer Box A · Top shelf (-20°C)',
+      updatedAt: today.toISOString(),
+    },
+    {
+      id: 'inv-ipa-sample',
+      name: 'Ipamorelin',
+      form: 'lyophilized',
+      location: 'freezer',
+      quantity: 1,
+      strengthAmount: 5,
+      strengthUnit: 'mg',
+      batchNumber: 'IPA-2604',
+      vendor: 'Peptide Sciences',
+      expirationDate: futureDate(22),
+      notes: 'Last lyophilized vial in Freezer Box A',
+      updatedAt: today.toISOString(),
+    },
+    {
+      id: 'inv-bac-sample',
+      name: 'Bacteriostatic Water (0.9% BA)',
+      form: 'diluent',
+      location: 'fridge',
+      quantity: 2,
+      strengthAmount: 30,
+      strengthUnit: 'mL',
+      batchNumber: 'HOSP-8812',
+      vendor: 'Hospira',
+      expirationDate: futureDate(300),
+      notes: 'Fridge door rack (2–8°C)',
+      updatedAt: today.toISOString(),
+    },
+  ];
+
+  const defaultUserId = 'user-default';
   return {
-    protocols,
-    logs,
-    disabledSites: [],
-    isSampleData: true,
+    users: [
+      {
+        id: defaultUserId,
+        name: 'Primary User',
+        avatarColor: '#0d9488',
+        protocols,
+        logs,
+        disabledSites: [],
+        inventory,
+        isSampleData: true,
+      },
+    ],
+    activeUserId: defaultUserId,
     theme: 'light',
   };
 }

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   Calculator,
@@ -6,6 +6,7 @@ import {
   Lock,
   Moon,
   Settings,
+  Snowflake,
   Sparkles,
   Sun,
   UserCheck,
@@ -15,36 +16,65 @@ import type {
   CalculatorPrefill,
   DoseLog,
   InjectionZoneId,
+  InventoryItem,
   Protocol,
+  UserProfile,
 } from './types';
 import { toMg } from './utils/calculations';
 import { toLocalDateKey } from './utils/schedule';
-import { loadAppState, saveAppState } from './utils/storage';
+import {
+  checkAddonHealth,
+  fetchRemoteUsers,
+  loadAppState,
+  saveAppState,
+  saveRemoteUsers,
+  type ImportedData,
+  type StorageMode,
+} from './utils/storage';
 import { BodyMap } from './components/BodyMap';
 import { CalculatorView } from './components/CalculatorView';
 import { DashboardView } from './components/DashboardView';
 import { HistoryView } from './components/HistoryView';
+import { InventoryModal } from './components/InventoryModal';
+import { InventoryView } from './components/InventoryView';
 import { LogDoseModal } from './components/LogDoseModal';
 import { ProtocolModal } from './components/ProtocolModal';
 import { SettingsModal } from './components/SettingsModal';
+import { UserSwitcher } from './components/UserSwitcher';
 
-type TabId = 'dashboard' | 'calculator' | 'sites' | 'history';
+type TabId = 'dashboard' | 'calculator' | 'sites' | 'inventory' | 'history';
 
 const NAV_ITEMS: Array<{ id: TabId; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { id: 'dashboard', label: 'Protocols', icon: Activity },
   { id: 'calculator', label: 'Calculator', icon: Calculator },
   { id: 'sites', label: 'Body Map', icon: UserCheck },
+  { id: 'inventory', label: 'Storage', icon: Snowflake },
   { id: 'history', label: 'History', icon: CalendarDays },
 ];
 
 export function App() {
   const [state, setState] = useState<AppState>(() => loadAppState());
   const [activeTab, setActiveTab] = useState<TabId>('dashboard');
+  const [storageMode, setStorageMode] = useState<StorageMode>('local');
+
+  const usersRef = useRef<UserProfile[]>(state.users);
+  const remoteEnabledRef = useRef(false);
+  const remoteRevisionRef = useRef(0);
+  const lastSyncedUsersJsonRef = useRef('');
+  const syncInFlightRef = useRef(false);
+  const syncPendingRef = useRef(false);
+
+  useEffect(() => {
+    usersRef.current = state.users;
+  }, [state.users]);
 
   // Modals
   const [protocolModalOpen, setProtocolModalOpen] = useState(false);
   const [editingProtocol, setEditingProtocol] = useState<Protocol | null>(null);
   const [calculatorPrefill, setCalculatorPrefill] = useState<CalculatorPrefill | null>(null);
+
+  const [inventoryModalOpen, setInventoryModalOpen] = useState(false);
+  const [editingInventoryItem, setEditingInventoryItem] = useState<InventoryItem | null>(null);
 
   const [logModalTarget, setLogModalTarget] = useState<{
     protocol: Protocol;
@@ -54,7 +84,115 @@ export function App() {
 
   const [settingsOpen, setSettingsOpen] = useState(false);
 
-  // Persist to localStorage and sync dark class on <html>
+  const activeUser: UserProfile =
+    state.users.find((u) => u.id === state.activeUserId) ?? state.users[0];
+
+  const applyRemoteUsers = React.useCallback((remoteUsers: UserProfile[], revision: number) => {
+    remoteRevisionRef.current = revision;
+    lastSyncedUsersJsonRef.current = JSON.stringify(remoteUsers);
+    setState((prev) => ({
+      ...prev,
+      users: remoteUsers,
+      activeUserId: remoteUsers.some((u) => u.id === prev.activeUserId)
+        ? prev.activeUserId
+        : remoteUsers[0].id,
+    }));
+  }, []);
+
+  const flushRemoteSave = React.useCallback(async () => {
+    if (!remoteEnabledRef.current) return;
+    if (syncInFlightRef.current) {
+      syncPendingRef.current = true;
+      return;
+    }
+
+    syncInFlightRef.current = true;
+    try {
+      while (remoteEnabledRef.current) {
+        const snapshotUsers = usersRef.current;
+        const snapshotJson = JSON.stringify(snapshotUsers);
+        if (snapshotJson === lastSyncedUsersJsonRef.current) {
+          syncPendingRef.current = false;
+          break;
+        }
+
+        syncPendingRef.current = false;
+        const result = await saveRemoteUsers(snapshotUsers, remoteRevisionRef.current);
+
+        if (result.status === 'ok') {
+          remoteRevisionRef.current = result.revision;
+          lastSyncedUsersJsonRef.current = snapshotJson;
+          if (!syncPendingRef.current && JSON.stringify(usersRef.current) === snapshotJson) {
+            break;
+          }
+        } else if (result.status === 'conflict') {
+          syncPendingRef.current = false;
+          applyRemoteUsers(result.users, result.revision);
+          break;
+        } else {
+          break;
+        }
+      }
+    } finally {
+      syncInFlightRef.current = false;
+    }
+  }, [applyRemoteUsers]);
+
+  // Detect Home Assistant add-on backend and hydrate/seed persistent /data storage
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const health = await checkAddonHealth();
+      if (cancelled) return;
+      if (!health.available) {
+        setStorageMode('local');
+        return;
+      }
+      if (!health.persistOnServer) {
+        setStorageMode('ha-local');
+        return;
+      }
+      setStorageMode('ha-server');
+      const remote = await fetchRemoteUsers();
+      if (cancelled) return;
+      if (remote.status === 'ok') {
+        remoteEnabledRef.current = true;
+        applyRemoteUsers(remote.users, remote.revision);
+      } else if (remote.status === 'empty') {
+        remoteEnabledRef.current = true;
+        remoteRevisionRef.current = 0;
+        void flushRemoteSave();
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [applyRemoteUsers, flushRemoteSave]);
+
+  // Refresh user profiles when returning to this tab/device so stale tabs don't clobber new doses
+  useEffect(() => {
+    const refreshFromRemote = async () => {
+      if (!remoteEnabledRef.current || syncInFlightRef.current) return;
+      if (JSON.stringify(usersRef.current) !== lastSyncedUsersJsonRef.current) return;
+      const remote = await fetchRemoteUsers();
+      if (remote.status === 'ok' && remote.revision !== remoteRevisionRef.current) {
+        applyRemoteUsers(remote.users, remote.revision);
+      }
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshFromRemote();
+      }
+    };
+    window.addEventListener('focus', refreshFromRemote);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('focus', refreshFromRemote);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [applyRemoteUsers]);
+
+  // Persist full state (including per-device theme & activeUserId) to localStorage and sync dark class
   useEffect(() => {
     saveAppState(state);
     const root = document.documentElement;
@@ -65,6 +203,25 @@ export function App() {
     }
   }, [state]);
 
+  // Debounce and serialize user-profile persistence to Home Assistant /data
+  useEffect(() => {
+    if (!remoteEnabledRef.current) return;
+    if (JSON.stringify(state.users) === lastSyncedUsersJsonRef.current) return;
+    const timer = window.setTimeout(() => {
+      void flushRemoteSave();
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [state.users, flushRemoteSave]);
+
+  const updateActiveUser = (updater: (user: UserProfile) => UserProfile) => {
+    setState((prev) => ({
+      ...prev,
+      users: prev.users.map((u) =>
+        u.id === prev.activeUserId ? updater(u) : u
+      ),
+    }));
+  };
+
   const toggleTheme = () => {
     setState((prev) => ({
       ...prev,
@@ -72,12 +229,59 @@ export function App() {
     }));
   };
 
-  const handleSaveProtocol = (input: Omit<Protocol, 'id'> & { id?: string }) => {
+  // User profile actions
+  const handleSelectUser = (userId: string) => {
+    setState((prev) => ({ ...prev, activeUserId: userId }));
+  };
+
+  const handleAddUser = (name: string, avatarColor: string) => {
+    const newUser: UserProfile = {
+      id: `user-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name,
+      avatarColor,
+      protocols: [],
+      logs: [],
+      disabledSites: [],
+      inventory: [],
+      isSampleData: false,
+    };
+    setState((prev) => ({
+      ...prev,
+      users: [...prev.users, newUser],
+      activeUserId: newUser.id,
+    }));
+  };
+
+  const handleRenameUser = (userId: string, name: string, avatarColor: string) => {
+    setState((prev) => ({
+      ...prev,
+      users: prev.users.map((u) =>
+        u.id === userId ? { ...u, name, avatarColor } : u
+      ),
+    }));
+  };
+
+  const handleDeleteUser = (userId: string) => {
     setState((prev) => {
+      if (prev.users.length <= 1) return prev;
+      const remaining = prev.users.filter((u) => u.id !== userId);
+      const nextActiveId =
+        prev.activeUserId === userId ? remaining[0].id : prev.activeUserId;
+      return {
+        ...prev,
+        users: remaining,
+        activeUserId: nextActiveId,
+      };
+    });
+  };
+
+  // Protocol & Log actions (scoped to activeUser)
+  const handleSaveProtocol = (input: Omit<Protocol, 'id'> & { id?: string }) => {
+    updateActiveUser((u) => {
       if (input.id) {
         return {
-          ...prev,
-          protocols: prev.protocols.map((p) =>
+          ...u,
+          protocols: u.protocols.map((p) =>
             p.id === input.id ? { ...input, id: input.id } : p
           ),
         };
@@ -87,24 +291,24 @@ export function App() {
         id: `proto-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       };
       return {
-        ...prev,
-        protocols: [newProtocol, ...prev.protocols],
+        ...u,
+        protocols: [newProtocol, ...u.protocols],
       };
     });
     setActiveTab('dashboard');
   };
 
   const handleDeleteProtocol = (id: string) => {
-    setState((prev) => ({
-      ...prev,
-      protocols: prev.protocols.filter((p) => p.id !== id),
+    updateActiveUser((u) => ({
+      ...u,
+      protocols: u.protocols.filter((p) => p.id !== id),
     }));
   };
 
   const handleToggleProtocolActive = (id: string) => {
-    setState((prev) => ({
-      ...prev,
-      protocols: prev.protocols.map((p) =>
+    updateActiveUser((u) => ({
+      ...u,
+      protocols: u.protocols.map((p) =>
         p.id === id ? { ...p, active: !p.active } : p
       ),
     }));
@@ -112,9 +316,9 @@ export function App() {
 
   const handleReconstituteNewVial = (id: string) => {
     const todayKey = toLocalDateKey(new Date());
-    setState((prev) => ({
-      ...prev,
-      protocols: prev.protocols.map((p) =>
+    updateActiveUser((u) => ({
+      ...u,
+      protocols: u.protocols.map((p) =>
         p.id === id
           ? { ...p, remainingMg: p.vialQuantityMg, reconstitutedDate: todayKey }
           : p
@@ -161,10 +365,10 @@ export function App() {
       notes,
     };
 
-    setState((prev) => ({
-      ...prev,
-      logs: [newLog, ...prev.logs],
-      protocols: prev.protocols.map((p) =>
+    updateActiveUser((u) => ({
+      ...u,
+      logs: [newLog, ...u.logs],
+      protocols: u.protocols.map((p) =>
         p.id === protocol.id
           ? { ...p, remainingMg: Math.max(0, Number((p.remainingMg - doseMg).toFixed(4))) }
           : p
@@ -173,44 +377,129 @@ export function App() {
   };
 
   const handleDeleteLog = (logId: string) => {
-    setState((prev) => ({
-      ...prev,
-      logs: prev.logs.filter((l) => l.id !== logId),
+    updateActiveUser((u) => ({
+      ...u,
+      logs: u.logs.filter((l) => l.id !== logId),
     }));
   };
 
   const handleToggleDisableSite = (siteId: InjectionZoneId) => {
-    setState((prev) => {
-      const exists = prev.disabledSites.includes(siteId);
+    updateActiveUser((u) => {
+      const exists = u.disabledSites.includes(siteId);
       return {
-        ...prev,
+        ...u,
         disabledSites: exists
-          ? prev.disabledSites.filter((s) => s !== siteId)
-          : [...prev.disabledSites, siteId],
+          ? u.disabledSites.filter((s) => s !== siteId)
+          : [...u.disabledSites, siteId],
       };
     });
   };
 
-  const handleClearSampleData = () => {
-    setState((prev) => ({
-      ...prev,
+  // Cold Storage Inventory actions
+  const handleSaveInventoryItem = (
+    input: Omit<InventoryItem, 'id' | 'updatedAt'> & { id?: string }
+  ) => {
+    const nowIso = new Date().toISOString();
+    updateActiveUser((u) => {
+      if (input.id) {
+        return {
+          ...u,
+          inventory: u.inventory.map((it) =>
+            it.id === input.id ? { ...input, id: input.id, updatedAt: nowIso } : it
+          ),
+        };
+      }
+      const newItem: InventoryItem = {
+        ...input,
+        id: `inv-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        updatedAt: nowIso,
+      };
+      return {
+        ...u,
+        inventory: [newItem, ...u.inventory],
+      };
+    });
+  };
+
+  const handleDeleteInventoryItem = (id: string) => {
+    updateActiveUser((u) => ({
+      ...u,
+      inventory: u.inventory.filter((it) => it.id !== id),
+    }));
+  };
+
+  const handleAdjustInventoryQuantity = (id: string, delta: number) => {
+    const nowIso = new Date().toISOString();
+    updateActiveUser((u) => ({
+      ...u,
+      inventory: u.inventory.map((it) =>
+        it.id === id
+          ? { ...it, quantity: Math.max(0, it.quantity + delta), updatedAt: nowIso }
+          : it
+      ),
+    }));
+  };
+
+  const handlePullToFridge = (item: InventoryItem) => {
+    if (item.quantity <= 0) return;
+    const todayKey = toLocalDateKey(new Date());
+    const nowIso = new Date().toISOString();
+
+    updateActiveUser((u) => {
+      const updated = u.inventory.map((it) =>
+        it.id === item.id
+          ? { ...it, quantity: Math.max(0, it.quantity - 1), updatedAt: nowIso }
+          : it
+      );
+      const fridgeItem: InventoryItem = {
+        id: `inv-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        name: item.name,
+        form: 'reconstituted',
+        location: 'fridge',
+        quantity: 1,
+        strengthAmount: item.strengthAmount,
+        strengthUnit: item.strengthUnit,
+        batchNumber: item.batchNumber,
+        vendor: item.vendor,
+        expirationDate: item.expirationDate,
+        reconstitutedDate: todayKey,
+        notes: `Pulled from freezer on ${todayKey}`,
+        updatedAt: nowIso,
+      };
+      return {
+        ...u,
+        inventory: [fridgeItem, ...updated],
+      };
+    });
+  };
+
+  const handleClearActiveUserData = () => {
+    updateActiveUser((u) => ({
+      ...u,
       protocols: [],
       logs: [],
       disabledSites: [],
+      inventory: [],
       isSampleData: false,
     }));
   };
 
-  const handleImportData = (
-    data: Pick<AppState, 'protocols' | 'logs' | 'disabledSites'>
-  ) => {
-    setState((prev) => ({
-      ...prev,
-      protocols: data.protocols,
-      logs: data.logs,
-      disabledSites: data.disabledSites,
-      isSampleData: false,
-    }));
+  const handleImportData = (data: ImportedData) => {
+    if (data.kind === 'multi') {
+      setState((prev) => ({
+        ...prev,
+        users: data.users,
+        activeUserId: data.activeUserId,
+      }));
+    } else {
+      updateActiveUser((u) => ({
+        ...u,
+        protocols: data.protocols,
+        logs: data.logs,
+        disabledSites: data.disabledSites,
+        isSampleData: false,
+      }));
+    }
   };
 
   const handleSaveFromCalculator = (prefill: CalculatorPrefill) => {
@@ -223,7 +512,7 @@ export function App() {
     <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-[#0b1120] text-slate-900 dark:text-slate-100">
       {/* Top Clinical Navigation Bar */}
       <header className="sticky top-0 z-30 border-b border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
           {/* Brand */}
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-xl bg-teal-600 flex items-center justify-center text-white font-mono font-bold text-sm shadow-xs">
@@ -235,7 +524,7 @@ export function App() {
               </div>
               <div className="hidden sm:flex items-center gap-1 text-[10px] font-medium text-slate-400 mt-0.5">
                 <Lock className="w-2.5 h-2.5 text-teal-600 dark:text-teal-400" />
-                <span>Local-Only Privacy</span>
+                <span>{storageMode === 'ha-server' ? 'HA Local Sync' : 'Local-Only Privacy'}</span>
               </div>
             </div>
           </div>
@@ -251,7 +540,7 @@ export function App() {
                   id={`nav-${item.id}`}
                   type="button"
                   onClick={() => setActiveTab(item.id)}
-                  className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
                     active
                       ? 'bg-white dark:bg-slate-900 text-teal-700 dark:text-teal-300 shadow-xs'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
@@ -266,6 +555,14 @@ export function App() {
 
           {/* Right Utility Controls */}
           <div className="flex items-center gap-2">
+            <UserSwitcher
+              users={state.users}
+              activeUser={activeUser}
+              onSelectUser={handleSelectUser}
+              onAddUser={handleAddUser}
+              onRenameUser={handleRenameUser}
+              onDeleteUser={handleDeleteUser}
+            />
             <button
               id="btn-theme-toggle"
               type="button"
@@ -290,19 +587,19 @@ export function App() {
       </header>
 
       {/* Sample Data Banner */}
-      {state.isSampleData && (
+      {activeUser.isSampleData && (
         <div className="bg-teal-50 dark:bg-teal-950/50 border-b border-teal-200/80 dark:border-teal-800/60">
           <div className="max-w-6xl mx-auto px-4 sm:px-6 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2 text-teal-900 dark:text-teal-200">
               <Sparkles className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
               <span>
-                <strong>Sample Data Loaded:</strong> Viewing 2 demo protocols (BPC-157 &amp; Ipamorelin) and 10 days of sample logs.
+                <strong>Sample Data Loaded:</strong> Viewing 2 demo protocols, cold storage vials, and 10 days of sample logs for {activeUser.name}.
               </span>
             </div>
             <button
               id="btn-clear-sample-data"
               type="button"
-              onClick={handleClearSampleData}
+              onClick={handleClearActiveUserData}
               className="px-3 py-1 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-semibold transition-colors self-start sm:self-auto shrink-0 cursor-pointer"
             >
               Clear Sample Data
@@ -315,9 +612,9 @@ export function App() {
       <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 pb-24 md:pb-10">
         {activeTab === 'dashboard' && (
           <DashboardView
-            protocols={state.protocols}
-            logs={state.logs}
-            disabledSites={state.disabledSites}
+            protocols={activeUser.protocols}
+            logs={activeUser.logs}
+            disabledSites={activeUser.disabledSites}
             onOpenNewProtocol={() => {
               setEditingProtocol(null);
               setCalculatorPrefill(null);
@@ -344,16 +641,33 @@ export function App() {
 
         {activeTab === 'sites' && (
           <BodyMap
-            logs={state.logs}
-            disabledSites={state.disabledSites}
+            logs={activeUser.logs}
+            disabledSites={activeUser.disabledSites}
             onToggleDisableSite={handleToggleDisableSite}
+          />
+        )}
+
+        {activeTab === 'inventory' && (
+          <InventoryView
+            items={activeUser.inventory}
+            onAddItem={() => {
+              setEditingInventoryItem(null);
+              setInventoryModalOpen(true);
+            }}
+            onEditItem={(item) => {
+              setEditingInventoryItem(item);
+              setInventoryModalOpen(true);
+            }}
+            onDeleteItem={handleDeleteInventoryItem}
+            onAdjustQuantity={handleAdjustInventoryQuantity}
+            onPullToFridge={handlePullToFridge}
           />
         )}
 
         {activeTab === 'history' && (
           <HistoryView
-            protocols={state.protocols}
-            logs={state.logs}
+            protocols={activeUser.protocols}
+            logs={activeUser.logs}
             onDeleteLog={handleDeleteLog}
           />
         )}
@@ -365,13 +679,17 @@ export function App() {
           <p>
             PeptiLog is for personal record-keeping and educational calculation purposes only and does not constitute medical advice, diagnosis, or treatment. Always consult a qualified healthcare professional.
           </p>
-          <span className="shrink-0 font-mono">Stored locally in browser</span>
+          <span className="shrink-0 font-mono">
+            {storageMode === 'ha-server'
+              ? 'Synced to Home Assistant (/data)'
+              : 'Stored locally in browser'}
+          </span>
         </div>
       </footer>
 
       {/* Mobile Bottom Navigation Bar */}
       <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md">
-        <div className="grid grid-cols-4 h-16">
+        <div className="grid grid-cols-5 h-16">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -380,7 +698,7 @@ export function App() {
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`flex flex-col items-center justify-center gap-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                className={`flex flex-col items-center justify-center gap-1 text-[10px] font-semibold transition-colors cursor-pointer ${
                   active
                     ? 'text-teal-600 dark:text-teal-400'
                     : 'text-slate-500 dark:text-slate-400'
@@ -407,14 +725,24 @@ export function App() {
         prefill={calculatorPrefill}
       />
 
+      <InventoryModal
+        isOpen={inventoryModalOpen}
+        onClose={() => {
+          setInventoryModalOpen(false);
+          setEditingInventoryItem(null);
+        }}
+        editingItem={editingInventoryItem}
+        onSave={handleSaveInventoryItem}
+      />
+
       <LogDoseModal
         isOpen={Boolean(logModalTarget)}
         onClose={() => setLogModalTarget(null)}
         protocol={logModalTarget?.protocol ?? null}
         slotIndex={logModalTarget?.slotIndex}
         slotLabel={logModalTarget?.slotLabel}
-        logs={state.logs}
-        disabledSites={state.disabledSites}
+        logs={activeUser.logs}
+        disabledSites={activeUser.disabledSites}
         onConfirm={handleConfirmLogDose}
       />
 
@@ -422,8 +750,10 @@ export function App() {
         isOpen={settingsOpen}
         onClose={() => setSettingsOpen(false)}
         state={state}
+        activeUser={activeUser}
+        storageMode={storageMode}
         onImportData={handleImportData}
-        onClearAllData={handleClearSampleData}
+        onClearActiveUserData={handleClearActiveUserData}
       />
     </div>
   );

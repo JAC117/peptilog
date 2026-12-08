@@ -10,18 +10,21 @@ export interface InjectionZoneMeta {
 }
 
 export const INJECTION_ZONES: InjectionZoneMeta[] = [
-  // Abdomen (8 sub-zones: Left/Right Upper & Lower, Inner & Outer)
-  { id: 'abd-lu-outer', label: 'Left Upper Abdomen (Outer)', shortLabel: 'Abd LU-Out', region: 'Abdomen', view: 'front', routes: ['SubQ'] },
-  { id: 'abd-lu-inner', label: 'Left Upper Abdomen (Inner)', shortLabel: 'Abd LU-In', region: 'Abdomen', view: 'front', routes: ['SubQ'] },
-  { id: 'abd-ru-inner', label: 'Right Upper Abdomen (Inner)', shortLabel: 'Abd RU-In', region: 'Abdomen', view: 'front', routes: ['SubQ'] },
-  { id: 'abd-ru-outer', label: 'Right Upper Abdomen (Outer)', shortLabel: 'Abd RU-Out', region: 'Abdomen', view: 'front', routes: ['SubQ'] },
-  { id: 'abd-ll-outer', label: 'Left Lower Abdomen (Outer)', shortLabel: 'Abd LL-Out', region: 'Abdomen', view: 'front', routes: ['SubQ'] },
-  { id: 'abd-ll-inner', label: 'Left Lower Abdomen (Inner)', shortLabel: 'Abd LL-In', region: 'Abdomen', view: 'front', routes: ['SubQ'] },
-  { id: 'abd-rl-inner', label: 'Right Lower Abdomen (Inner)', shortLabel: 'Abd RL-In', region: 'Abdomen', view: 'front', routes: ['SubQ'] },
-  { id: 'abd-rl-outer', label: 'Right Lower Abdomen (Outer)', shortLabel: 'Abd RL-Out', region: 'Abdomen', view: 'front', routes: ['SubQ'] },
-  // Thighs
-  { id: 'thigh-l', label: 'Left Outer Thigh', shortLabel: 'L Thigh', region: 'Thighs', view: 'front', routes: ['SubQ', 'IM'] },
-  { id: 'thigh-r', label: 'Right Outer Thigh', shortLabel: 'R Thigh', region: 'Thighs', view: 'front', routes: ['SubQ', 'IM'] },
+  // Abdomen (4 quadrants)
+  { id: 'abd-lu', label: 'Left Upper Abdomen', shortLabel: 'Abd LU', region: 'Abdomen', view: 'front', routes: ['SubQ'] },
+  { id: 'abd-ru', label: 'Right Upper Abdomen', shortLabel: 'Abd RU', region: 'Abdomen', view: 'front', routes: ['SubQ'] },
+  { id: 'abd-ll', label: 'Left Lower Abdomen', shortLabel: 'Abd LL', region: 'Abdomen', view: 'front', routes: ['SubQ'] },
+  { id: 'abd-rl', label: 'Right Lower Abdomen', shortLabel: 'Abd RL', region: 'Abdomen', view: 'front', routes: ['SubQ'] },
+  // Left Thigh (4 locations)
+  { id: 'thigh-l-uo', label: 'Left Thigh (Upper Outer)', shortLabel: 'L Thigh UO', region: 'Thighs', view: 'front', routes: ['SubQ', 'IM'] },
+  { id: 'thigh-l-ui', label: 'Left Thigh (Upper Inner)', shortLabel: 'L Thigh UI', region: 'Thighs', view: 'front', routes: ['SubQ', 'IM'] },
+  { id: 'thigh-l-lo', label: 'Left Thigh (Lower Outer)', shortLabel: 'L Thigh LO', region: 'Thighs', view: 'front', routes: ['SubQ', 'IM'] },
+  { id: 'thigh-l-li', label: 'Left Thigh (Lower Inner)', shortLabel: 'L Thigh LI', region: 'Thighs', view: 'front', routes: ['SubQ', 'IM'] },
+  // Right Thigh (4 locations)
+  { id: 'thigh-r-uo', label: 'Right Thigh (Upper Outer)', shortLabel: 'R Thigh UO', region: 'Thighs', view: 'front', routes: ['SubQ', 'IM'] },
+  { id: 'thigh-r-ui', label: 'Right Thigh (Upper Inner)', shortLabel: 'R Thigh UI', region: 'Thighs', view: 'front', routes: ['SubQ', 'IM'] },
+  { id: 'thigh-r-lo', label: 'Right Thigh (Lower Outer)', shortLabel: 'R Thigh LO', region: 'Thighs', view: 'front', routes: ['SubQ', 'IM'] },
+  { id: 'thigh-r-li', label: 'Right Thigh (Lower Inner)', shortLabel: 'R Thigh LI', region: 'Thighs', view: 'front', routes: ['SubQ', 'IM'] },
   // Glutes
   { id: 'glute-l', label: 'Left Upper Outer Glute', shortLabel: 'L Glute', region: 'Glutes', view: 'back', routes: ['SubQ', 'IM'] },
   { id: 'glute-r', label: 'Right Upper Outer Glute', shortLabel: 'R Glute', region: 'Glutes', view: 'back', routes: ['SubQ', 'IM'] },
@@ -37,6 +40,33 @@ export const ZONE_MAP: Record<InjectionZoneId, InjectionZoneMeta> = INJECTION_ZO
   },
   {} as Record<InjectionZoneId, InjectionZoneMeta>
 );
+
+const LEGACY_ZONE_MAP: Record<string, InjectionZoneId> = {
+  'abd-lu-outer': 'abd-lu',
+  'abd-lu-inner': 'abd-lu',
+  'abd-ru-outer': 'abd-ru',
+  'abd-ru-inner': 'abd-ru',
+  'abd-ll-outer': 'abd-ll',
+  'abd-ll-inner': 'abd-ll',
+  'abd-rl-outer': 'abd-rl',
+  'abd-rl-inner': 'abd-rl',
+  'thigh-l': 'thigh-l-uo',
+  'thigh-r': 'thigh-r-uo',
+};
+
+export function normalizeZoneId(id: string): InjectionZoneId {
+  if (id in ZONE_MAP) return id as InjectionZoneId;
+  if (id in LEGACY_ZONE_MAP) return LEGACY_ZONE_MAP[id];
+  const gridMatch = /^thigh-(l|r)-r([1-4])c([1-4])$/.exec(id);
+  if (gridMatch) {
+    const [, side, rowStr, colStr] = gridMatch;
+    const isUpper = Number(rowStr) <= 2;
+    const isOuter = side === 'r' ? Number(colStr) <= 2 : Number(colStr) >= 3;
+    const quad = `${isUpper ? 'u' : 'l'}${isOuter ? 'o' : 'i'}`;
+    return `thigh-${side}-${quad}` as InjectionZoneId;
+  }
+  return 'abd-lu';
+}
 
 export interface ZoneState {
   meta: InjectionZoneMeta;
@@ -57,15 +87,16 @@ export function computeZoneStates(
   const countMap = new Map<InjectionZoneId, number>();
 
   for (const log of logs) {
+    const normalizedId = normalizeZoneId(log.siteId);
     const dt = new Date(log.timestamp);
-    countMap.set(log.siteId, (countMap.get(log.siteId) ?? 0) + 1);
-    const existing = lastUsedMap.get(log.siteId);
+    countMap.set(normalizedId, (countMap.get(normalizedId) ?? 0) + 1);
+    const existing = lastUsedMap.get(normalizedId);
     if (!existing || dt.getTime() > existing.getTime()) {
-      lastUsedMap.set(log.siteId, dt);
+      lastUsedMap.set(normalizedId, dt);
     }
   }
 
-  const disabledSet = new Set(disabledSites);
+  const disabledSet = new Set(disabledSites.map((s) => normalizeZoneId(s)));
   const result = {} as Record<InjectionZoneId, ZoneState>;
 
   for (const meta of INJECTION_ZONES) {
@@ -118,7 +149,6 @@ export function getRecommendedSite(
   const routeFiltered = route ? enabled.filter((s) => s.meta.routes.includes(route)) : enabled;
   const pool = routeFiltered.length > 0 ? routeFiltered : enabled;
 
-  // Sort: never used first, then oldest lastUsed timestamp
   const sorted = [...pool].sort((a, b) => {
     if (!a.lastUsed && !b.lastUsed) return 0;
     if (!a.lastUsed) return -1;
