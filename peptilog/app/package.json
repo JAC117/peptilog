@@ -7,9 +7,13 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "addon:sync": "bash ./scripts/sync-ha-addon.sh",
+    "addon:check": "bash ./scripts/sync-ha-addon.sh --check"
   },
   "dependencies": {
+    "@fontsource-variable/inter": "^5.3.1",
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
     "@tailwindcss/vite": "^4.3.5",
     "lucide-react": "^1.88.0",
     "react": "^19.3.1",

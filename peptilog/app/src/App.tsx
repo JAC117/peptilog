@@ -23,11 +23,13 @@ import type {
 import { toMg } from './utils/calculations';
 import { toLocalDateKey } from './utils/schedule';
 import {
-  fetchRemoteState,
+  checkAddonHealth,
+  fetchRemoteUsers,
   loadAppState,
   saveAppState,
-  saveRemoteState,
+  saveRemoteUsers,
   type ImportedData,
+  type StorageMode,
 } from './utils/storage';
 import { BodyMap } from './components/BodyMap';
 import { CalculatorView } from './components/CalculatorView';
@@ -53,7 +55,18 @@ const NAV_ITEMS: Array<{ id: TabId; label: string; icon: React.ComponentType<{ c
 export function App() {
   const [state, setState] = useState<AppState>(() => loadAppState());
   const [activeTab, setActiveTab] = useState<TabId>('dashboard');
-  const remoteHydratedRef = useRef(false);
+  const [storageMode, setStorageMode] = useState<StorageMode>('local');
+
+  const usersRef = useRef<UserProfile[]>(state.users);
+  const remoteEnabledRef = useRef(false);
+  const remoteRevisionRef = useRef(0);
+  const lastSyncedUsersJsonRef = useRef('');
+  const syncInFlightRef = useRef(false);
+  const syncPendingRef = useRef(false);
+
+  useEffect(() => {
+    usersRef.current = state.users;
+  }, [state.users]);
 
   // Modals
   const [protocolModalOpen, setProtocolModalOpen] = useState(false);
@@ -74,27 +87,114 @@ export function App() {
   const activeUser: UserProfile =
     state.users.find((u) => u.id === state.activeUserId) ?? state.users[0];
 
-  // Hydrate from Home Assistant add-on persistent /data storage if available
+  const applyRemoteUsers = React.useCallback((remoteUsers: UserProfile[], revision: number) => {
+    remoteRevisionRef.current = revision;
+    lastSyncedUsersJsonRef.current = JSON.stringify(remoteUsers);
+    setState((prev) => ({
+      ...prev,
+      users: remoteUsers,
+      activeUserId: remoteUsers.some((u) => u.id === prev.activeUserId)
+        ? prev.activeUserId
+        : remoteUsers[0].id,
+    }));
+  }, []);
+
+  const flushRemoteSave = React.useCallback(async () => {
+    if (!remoteEnabledRef.current) return;
+    if (syncInFlightRef.current) {
+      syncPendingRef.current = true;
+      return;
+    }
+
+    syncInFlightRef.current = true;
+    try {
+      while (remoteEnabledRef.current) {
+        const snapshotUsers = usersRef.current;
+        const snapshotJson = JSON.stringify(snapshotUsers);
+        if (snapshotJson === lastSyncedUsersJsonRef.current) {
+          syncPendingRef.current = false;
+          break;
+        }
+
+        syncPendingRef.current = false;
+        const result = await saveRemoteUsers(snapshotUsers, remoteRevisionRef.current);
+
+        if (result.status === 'ok') {
+          remoteRevisionRef.current = result.revision;
+          lastSyncedUsersJsonRef.current = snapshotJson;
+          if (!syncPendingRef.current && JSON.stringify(usersRef.current) === snapshotJson) {
+            break;
+          }
+        } else if (result.status === 'conflict') {
+          syncPendingRef.current = false;
+          applyRemoteUsers(result.users, result.revision);
+          break;
+        } else {
+          break;
+        }
+      }
+    } finally {
+      syncInFlightRef.current = false;
+    }
+  }, [applyRemoteUsers]);
+
+  // Detect Home Assistant add-on backend and hydrate/seed persistent /data storage
   useEffect(() => {
     let cancelled = false;
-    fetchRemoteState().then((remote) => {
+    (async () => {
+      const health = await checkAddonHealth();
       if (cancelled) return;
-      remoteHydratedRef.current = true;
-      if (remote) {
-        setState(remote);
+      if (!health.available) {
+        setStorageMode('local');
+        return;
       }
-    });
+      if (!health.persistOnServer) {
+        setStorageMode('ha-local');
+        return;
+      }
+      setStorageMode('ha-server');
+      const remote = await fetchRemoteUsers();
+      if (cancelled) return;
+      if (remote.status === 'ok') {
+        remoteEnabledRef.current = true;
+        applyRemoteUsers(remote.users, remote.revision);
+      } else if (remote.status === 'empty') {
+        remoteEnabledRef.current = true;
+        remoteRevisionRef.current = 0;
+        void flushRemoteSave();
+      }
+    })();
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [applyRemoteUsers, flushRemoteSave]);
 
-  // Persist to localStorage (+ Home Assistant /data API) and sync dark class on <html>
+  // Refresh user profiles when returning to this tab/device so stale tabs don't clobber new doses
+  useEffect(() => {
+    const refreshFromRemote = async () => {
+      if (!remoteEnabledRef.current || syncInFlightRef.current) return;
+      if (JSON.stringify(usersRef.current) !== lastSyncedUsersJsonRef.current) return;
+      const remote = await fetchRemoteUsers();
+      if (remote.status === 'ok' && remote.revision !== remoteRevisionRef.current) {
+        applyRemoteUsers(remote.users, remote.revision);
+      }
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshFromRemote();
+      }
+    };
+    window.addEventListener('focus', refreshFromRemote);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('focus', refreshFromRemote);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [applyRemoteUsers]);
+
+  // Persist full state (including per-device theme & activeUserId) to localStorage and sync dark class
   useEffect(() => {
     saveAppState(state);
-    if (remoteHydratedRef.current) {
-      void saveRemoteState(state);
-    }
     const root = document.documentElement;
     if (state.theme === 'dark') {
       root.classList.add('dark');
@@ -102,6 +202,16 @@ export function App() {
       root.classList.remove('dark');
     }
   }, [state]);
+
+  // Debounce and serialize user-profile persistence to Home Assistant /data
+  useEffect(() => {
+    if (!remoteEnabledRef.current) return;
+    if (JSON.stringify(state.users) === lastSyncedUsersJsonRef.current) return;
+    const timer = window.setTimeout(() => {
+      void flushRemoteSave();
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [state.users, flushRemoteSave]);
 
   const updateActiveUser = (updater: (user: UserProfile) => UserProfile) => {
     setState((prev) => ({
@@ -414,7 +524,7 @@ export function App() {
               </div>
               <div className="hidden sm:flex items-center gap-1 text-[10px] font-medium text-slate-400 mt-0.5">
                 <Lock className="w-2.5 h-2.5 text-teal-600 dark:text-teal-400" />
-                <span>Local-Only Privacy</span>
+                <span>{storageMode === 'ha-server' ? 'HA Local Sync' : 'Local-Only Privacy'}</span>
               </div>
             </div>
           </div>
@@ -569,7 +679,11 @@ export function App() {
           <p>
             PeptiLog is for personal record-keeping and educational calculation purposes only and does not constitute medical advice, diagnosis, or treatment. Always consult a qualified healthcare professional.
           </p>
-          <span className="shrink-0 font-mono">Stored locally in browser</span>
+          <span className="shrink-0 font-mono">
+            {storageMode === 'ha-server'
+              ? 'Synced to Home Assistant (/data)'
+              : 'Stored locally in browser'}
+          </span>
         </div>
       </footer>
 
@@ -637,6 +751,7 @@ export function App() {
         onClose={() => setSettingsOpen(false)}
         state={state}
         activeUser={activeUser}
+        storageMode={storageMode}
         onImportData={handleImportData}
         onClearActiveUserData={handleClearActiveUserData}
       />

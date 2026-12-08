@@ -87,40 +87,118 @@ export function saveAppState(state: AppState): void {
   }
 }
 
-export async function fetchRemoteState(): Promise<AppState | null> {
+export type StorageMode = 'local' | 'ha-server' | 'ha-local';
+
+export async function checkAddonHealth(): Promise<{
+  available: boolean;
+  persistOnServer: boolean;
+}> {
+  try {
+    const res = await fetch('./api/health', {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+    });
+    if (!res.ok) return { available: false, persistOnServer: false };
+    const contentType = res.headers.get('content-type') ?? '';
+    if (!contentType.includes('application/json')) {
+      return { available: false, persistOnServer: false };
+    }
+    const data = (await res.json()) as { ok?: boolean; persistOnServer?: boolean } | null;
+    if (!data || data.ok !== true) {
+      return { available: false, persistOnServer: false };
+    }
+    return { available: true, persistOnServer: Boolean(data.persistOnServer) };
+  } catch {
+    return { available: false, persistOnServer: false };
+  }
+}
+
+export type FetchRemoteUsersResult =
+  | { status: 'ok'; users: UserProfile[]; revision: number }
+  | { status: 'empty'; revision: 0 }
+  | { status: 'unavailable' };
+
+export async function fetchRemoteUsers(): Promise<FetchRemoteUsersResult> {
   try {
     const res = await fetch('./api/state', {
       method: 'GET',
       headers: { Accept: 'application/json' },
       cache: 'no-store',
     });
-    if (!res.ok) return null;
     const contentType = res.headers.get('content-type') ?? '';
-    if (!contentType.includes('application/json')) return null;
-    const parsed = (await res.json()) as Partial<AppState> | null;
+    if (!contentType.includes('application/json')) {
+      return { status: 'unavailable' };
+    }
+    if (res.status === 404) {
+      const body = (await res.json().catch(() => null)) as { revision?: number } | null;
+      if (body && body.revision === 0) {
+        return { status: 'empty', revision: 0 };
+      }
+      return { status: 'unavailable' };
+    }
+    if (!res.ok) return { status: 'unavailable' };
+    const parsed = (await res.json()) as {
+      users?: Partial<UserProfile>[];
+      revision?: number;
+    } | null;
     if (!parsed || !Array.isArray(parsed.users) || parsed.users.length === 0) {
-      return null;
+      return { status: 'unavailable' };
     }
     const users = parsed.users.map((u, i) => normalizeUser(u, i));
-    const activeUserId = users.some((u) => u.id === parsed.activeUserId)
-      ? (parsed.activeUserId as string)
-      : users[0].id;
-    const theme: 'light' | 'dark' = parsed.theme === 'dark' ? 'dark' : 'light';
-    return { users, activeUserId, theme };
+    const revision =
+      typeof parsed.revision === 'number' && parsed.revision > 0 ? parsed.revision : 1;
+    return { status: 'ok', users, revision };
   } catch {
-    return null;
+    return { status: 'unavailable' };
   }
 }
 
-export async function saveRemoteState(state: AppState): Promise<void> {
+export type SaveRemoteUsersResult =
+  | { status: 'ok'; revision: number }
+  | { status: 'conflict'; users: UserProfile[]; revision: number }
+  | { status: 'error' };
+
+export async function saveRemoteUsers(
+  users: UserProfile[],
+  baseRevision?: number
+): Promise<SaveRemoteUsersResult> {
   try {
-    await fetch('./api/state', {
+    const res = await fetch('./api/state', {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(state),
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ users, baseRevision }),
     });
+    const contentType = res.headers.get('content-type') ?? '';
+    if (res.status === 409 && contentType.includes('application/json')) {
+      const data = (await res.json()) as {
+        state?: { users?: Partial<UserProfile>[]; revision?: number };
+      } | null;
+      if (data?.state && Array.isArray(data.state.users) && data.state.users.length > 0) {
+        return {
+          status: 'conflict',
+          users: data.state.users.map((u, i) => normalizeUser(u, i)),
+          revision:
+            typeof data.state.revision === 'number' && data.state.revision > 0
+              ? data.state.revision
+              : 1,
+        };
+      }
+    }
+    if (!res.ok) return { status: 'error' };
+    if (contentType.includes('application/json')) {
+      const data = (await res.json()) as { revision?: number } | null;
+      return {
+        status: 'ok',
+        revision:
+          typeof data?.revision === 'number' && data.revision > 0
+            ? data.revision
+            : (baseRevision ?? 0) + 1,
+      };
+    }
+    return { status: 'ok', revision: (baseRevision ?? 0) + 1 };
   } catch {
-    // Silent no-op when running outside the Home Assistant add-on server
+    return { status: 'error' };
   }
 }
 
