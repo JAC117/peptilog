@@ -6,6 +6,7 @@ import {
   Clock,
   Edit3,
   Flame,
+  Layers,
   Pause,
   Play,
   Plus,
@@ -35,6 +36,7 @@ interface DashboardViewProps {
   onToggleProtocolActive: (id: string) => void;
   onReconstituteNewVial: (id: string) => void;
   onOpenLogModal: (protocol: Protocol, slotIndex?: number, slotLabel?: string) => void;
+  onOpenBatchLog: () => void;
   onNavigateToSites: () => void;
 }
 
@@ -48,6 +50,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onToggleProtocolActive,
   onReconstituteNewVial,
   onOpenLogModal,
+  onOpenBatchLog,
   onNavigateToSites,
 }) => {
   const today = useMemo(() => new Date(), []);
@@ -111,15 +114,28 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </p>
         </div>
 
-        <button
-          id="btn-new-protocol"
-          type="button"
-          onClick={onOpenNewProtocol}
-          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold shadow-xs transition-colors cursor-pointer self-start sm:self-auto"
-        >
-          <Plus className="w-4 h-4" />
-          New Protocol
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          {protocols.some((p) => p.active) && (
+            <button
+              id="btn-batch-log"
+              type="button"
+              onClick={onOpenBatchLog}
+              className="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-teal-500 text-slate-700 dark:text-slate-200 text-sm font-semibold shadow-xs transition-colors cursor-pointer"
+            >
+              <Layers className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+              Log Multiple
+            </button>
+          )}
+          <button
+            id="btn-new-protocol"
+            type="button"
+            onClick={onOpenNewProtocol}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold shadow-xs transition-colors cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            New Protocol
+          </button>
+        </div>
       </div>
 
       {/* KPI Strip */}

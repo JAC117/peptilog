@@ -103,29 +103,29 @@ export const AnatomicalSvg: React.FC<AnatomicalSvgProps> = ({
             Abdomen (4 Zones)
           </text>
 
-          {/* Deltoids */}
-          <ellipse cx="228" cy="118" rx="14" ry="20" {...renderZoneProps('delt-l')}>
+          {/* Deltoids (mirrored: viewer's left = Left, viewer's right = Right) */}
+          <ellipse cx="92" cy="118" rx="14" ry="20" {...renderZoneProps('delt-l')}>
             <title>Left Deltoid</title>
           </ellipse>
-          <ellipse cx="92" cy="118" rx="14" ry="20" {...renderZoneProps('delt-r')}>
+          <ellipse cx="228" cy="118" rx="14" ry="20" {...renderZoneProps('delt-r')}>
             <title>Right Deltoid</title>
           </ellipse>
 
-          {/* Abdomen 4 Quadrants */}
-          <rect x="118" y="172" width="38" height="34" rx="5" {...renderZoneProps('abd-ru')}>
-            <title>Right Upper Abdomen</title>
-          </rect>
-          <rect x="164" y="172" width="38" height="34" rx="5" {...renderZoneProps('abd-lu')}>
+          {/* Abdomen 4 Quadrants (mirrored: viewer's left = Left, viewer's right = Right) */}
+          <rect x="118" y="172" width="38" height="34" rx="5" {...renderZoneProps('abd-lu')}>
             <title>Left Upper Abdomen</title>
           </rect>
-          <rect x="118" y="218" width="38" height="34" rx="5" {...renderZoneProps('abd-rl')}>
-            <title>Right Lower Abdomen</title>
+          <rect x="164" y="172" width="38" height="34" rx="5" {...renderZoneProps('abd-ru')}>
+            <title>Right Upper Abdomen</title>
           </rect>
-          <rect x="164" y="218" width="38" height="34" rx="5" {...renderZoneProps('abd-ll')}>
+          <rect x="118" y="218" width="38" height="34" rx="5" {...renderZoneProps('abd-ll')}>
             <title>Left Lower Abdomen</title>
           </rect>
+          <rect x="164" y="218" width="38" height="34" rx="5" {...renderZoneProps('abd-rl')}>
+            <title>Right Lower Abdomen</title>
+          </rect>
 
-          {/* Thighs (4 locations per leg: 2x2 grid each) */}
+          {/* Thighs (4 locations per leg: 2x2 grid each, mirrored) */}
           <text
             x="160"
             y="282"
@@ -135,39 +135,39 @@ export const AnatomicalSvg: React.FC<AnatomicalSvgProps> = ({
             Thighs (4 / Leg)
           </text>
 
-          {/* Right Thigh (viewer's left: outer = left col, inner = right col) */}
-          <rect x="104" y="290" width="19" height="38" rx="4" {...renderZoneProps('thigh-r-uo')}>
-            <title>Right Thigh (Upper Outer)</title>
-          </rect>
-          <rect x="126" y="290" width="19" height="38" rx="4" {...renderZoneProps('thigh-r-ui')}>
-            <title>Right Thigh (Upper Inner)</title>
-          </rect>
-          <rect x="104" y="332" width="19" height="38" rx="4" {...renderZoneProps('thigh-r-lo')}>
-            <title>Right Thigh (Lower Outer)</title>
-          </rect>
-          <rect x="126" y="332" width="19" height="38" rx="4" {...renderZoneProps('thigh-r-li')}>
-            <title>Right Thigh (Lower Inner)</title>
-          </rect>
-
-          {/* Left Thigh (viewer's right: inner = left col, outer = right col) */}
-          <rect x="175" y="290" width="19" height="38" rx="4" {...renderZoneProps('thigh-l-ui')}>
-            <title>Left Thigh (Upper Inner)</title>
-          </rect>
-          <rect x="197" y="290" width="19" height="38" rx="4" {...renderZoneProps('thigh-l-uo')}>
+          {/* Left Thigh (viewer's left: outer = left col, inner = right col) */}
+          <rect x="104" y="290" width="19" height="38" rx="4" {...renderZoneProps('thigh-l-uo')}>
             <title>Left Thigh (Upper Outer)</title>
           </rect>
-          <rect x="175" y="332" width="19" height="38" rx="4" {...renderZoneProps('thigh-l-li')}>
+          <rect x="126" y="290" width="19" height="38" rx="4" {...renderZoneProps('thigh-l-ui')}>
+            <title>Left Thigh (Upper Inner)</title>
+          </rect>
+          <rect x="104" y="332" width="19" height="38" rx="4" {...renderZoneProps('thigh-l-lo')}>
+            <title>Left Thigh (Lower Outer)</title>
+          </rect>
+          <rect x="126" y="332" width="19" height="38" rx="4" {...renderZoneProps('thigh-l-li')}>
             <title>Left Thigh (Lower Inner)</title>
           </rect>
-          <rect x="197" y="332" width="19" height="38" rx="4" {...renderZoneProps('thigh-l-lo')}>
-            <title>Left Thigh (Lower Outer)</title>
+
+          {/* Right Thigh (viewer's right: inner = left col, outer = right col) */}
+          <rect x="175" y="290" width="19" height="38" rx="4" {...renderZoneProps('thigh-r-ui')}>
+            <title>Right Thigh (Upper Inner)</title>
+          </rect>
+          <rect x="197" y="290" width="19" height="38" rx="4" {...renderZoneProps('thigh-r-uo')}>
+            <title>Right Thigh (Upper Outer)</title>
+          </rect>
+          <rect x="175" y="332" width="19" height="38" rx="4" {...renderZoneProps('thigh-r-li')}>
+            <title>Right Thigh (Lower Inner)</title>
+          </rect>
+          <rect x="197" y="332" width="19" height="38" rx="4" {...renderZoneProps('thigh-r-lo')}>
+            <title>Right Thigh (Lower Outer)</title>
           </rect>
 
           <text x="58" y="340" textAnchor="middle" className="fill-slate-400 text-[9px] font-semibold">
-            R
+            L
           </text>
           <text x="262" y="340" textAnchor="middle" className="fill-slate-400 text-[9px] font-semibold">
-            L
+            R
           </text>
         </>
       ) : (

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.0
+
+- Rebranded application, add-on display name, and exports to **PepiLog**.
+- Added **Cold Storage Inventory Manager** (Freezer `-20°C`, Fridge `2–8°C`, Room Temp) with expiration/low-stock alerts, quantity steppers, and one-click **Pull 1 → Fridge**.
+- Added **Log Multiple** batch dose logging with distinct auto-rotated injection sites and per-dose overrides.
+- Fixed remaining vial volume updates so deleting a dose restores `remainingMg`, backdated doses from prior vials don't deduct from the current vial, and decimal dose counts avoid floating-point rounding drift.
+- Inverted the **Front Body Map** view to mirror the user (Left on left, Right on right).
+
 ## 1.0.1
 
 - Added `ingress_only` security option (enabled by default) restricting access to Home Assistant Ingress and local healthchecks.

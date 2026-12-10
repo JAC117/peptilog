@@ -109,8 +109,8 @@ export function getScheduledSlotsForDate(
 
 export function getVialStatus(protocol: Protocol, todayKey: string = toLocalDateKey(new Date())) {
   const doseMg = toMg(protocol.doseAmount, protocol.doseUnit);
-  const remainingDoses = doseMg > 0 ? Math.floor(protocol.remainingMg / doseMg) : 0;
-  const totalDoses = doseMg > 0 ? Math.floor(protocol.vialQuantityMg / doseMg) : 0;
+  const remainingDoses = doseMg > 0 ? Math.floor(protocol.remainingMg / doseMg + 1e-9) : 0;
+  const totalDoses = doseMg > 0 ? Math.floor(protocol.vialQuantityMg / doseMg + 1e-9) : 0;
   const remainingPercent =
     protocol.vialQuantityMg > 0
       ? Math.max(0, Math.min(100, (protocol.remainingMg / protocol.vialQuantityMg) * 100))

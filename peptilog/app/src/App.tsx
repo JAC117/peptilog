@@ -31,6 +31,7 @@ import {
   type ImportedData,
   type StorageMode,
 } from './utils/storage';
+import { BatchLogModal, type BatchLogEntry } from './components/BatchLogModal';
 import { BodyMap } from './components/BodyMap';
 import { CalculatorView } from './components/CalculatorView';
 import { DashboardView } from './components/DashboardView';
@@ -75,6 +76,8 @@ export function App() {
 
   const [inventoryModalOpen, setInventoryModalOpen] = useState(false);
   const [editingInventoryItem, setEditingInventoryItem] = useState<InventoryItem | null>(null);
+
+  const [batchLogModalOpen, setBatchLogModalOpen] = useState(false);
 
   const [logModalTarget, setLogModalTarget] = useState<{
     protocol: Protocol;
@@ -365,22 +368,94 @@ export function App() {
       notes,
     };
 
+    const logDateKey = toLocalDateKey(new Date(timestamp));
+
     updateActiveUser((u) => ({
       ...u,
       logs: [newLog, ...u.logs],
-      protocols: u.protocols.map((p) =>
-        p.id === protocol.id
-          ? { ...p, remainingMg: Math.max(0, Number((p.remainingMg - doseMg).toFixed(4))) }
-          : p
-      ),
+      protocols: u.protocols.map((p) => {
+        if (p.id !== protocol.id) return p;
+        // Only deduct from the current vial if the logged dose is on/after its reconstitution date
+        if (logDateKey < p.reconstitutedDate) return p;
+        return {
+          ...p,
+          remainingMg: Math.max(0, Number((p.remainingMg - doseMg).toFixed(6))),
+        };
+      }),
     }));
   };
 
-  const handleDeleteLog = (logId: string) => {
-    updateActiveUser((u) => ({
-      ...u,
-      logs: u.logs.filter((l) => l.id !== logId),
+  const handleConfirmBatchLog = (entries: BatchLogEntry[]) => {
+    if (entries.length === 0) return;
+
+    const nowMs = Date.now();
+    const newLogs: DoseLog[] = entries.map((entry, idx) => ({
+      id: `log-${nowMs}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+      protocolId: entry.protocol.id,
+      protocolName: entry.protocol.name,
+      doseAmount: entry.doseAmount,
+      doseUnit: entry.doseUnit,
+      syringeUnits: entry.syringeUnits,
+      volumeMl: entry.volumeMl,
+      route: entry.protocol.route,
+      siteId: entry.siteId,
+      timestamp: entry.timestamp,
+      slotIndex: entry.slotIndex,
+      notes: entry.notes,
     }));
+
+    updateActiveUser((u) => {
+      // Sum deductions per protocol only for doses on/after that protocol's reconstitutedDate
+      const deductions = new Map<string, number>();
+      for (const entry of entries) {
+        const proto = u.protocols.find((p) => p.id === entry.protocol.id);
+        if (!proto) continue;
+        const logDateKey = toLocalDateKey(new Date(entry.timestamp));
+        if (logDateKey < proto.reconstitutedDate) continue;
+        const doseMg = toMg(entry.doseAmount, entry.doseUnit);
+        deductions.set(proto.id, (deductions.get(proto.id) ?? 0) + doseMg);
+      }
+
+      return {
+        ...u,
+        logs: [...newLogs, ...u.logs],
+        protocols: u.protocols.map((p) => {
+          const deduct = deductions.get(p.id);
+          if (!deduct) return p;
+          return {
+            ...p,
+            remainingMg: Math.max(0, Number((p.remainingMg - deduct).toFixed(6))),
+          };
+        }),
+      };
+    });
+  };
+
+  const handleDeleteLog = (logId: string) => {
+    updateActiveUser((u) => {
+      const target = u.logs.find((l) => l.id === logId);
+      if (!target) return u;
+
+      const doseMg = toMg(target.doseAmount, target.doseUnit);
+      const logDateKey = toLocalDateKey(new Date(target.timestamp));
+
+      return {
+        ...u,
+        logs: u.logs.filter((l) => l.id !== logId),
+        protocols: u.protocols.map((p) => {
+          if (p.id !== target.protocolId) return p;
+          // Only restore to the current vial if the deleted dose belonged to it
+          if (logDateKey < p.reconstitutedDate) return p;
+          return {
+            ...p,
+            remainingMg: Math.min(
+              p.vialQuantityMg,
+              Number((p.remainingMg + doseMg).toFixed(6))
+            ),
+          };
+        }),
+      };
+    });
   };
 
   const handleToggleDisableSite = (siteId: InjectionZoneId) => {
@@ -631,6 +706,7 @@ export function App() {
             onOpenLogModal={(protocol, slotIndex, slotLabel) =>
               setLogModalTarget({ protocol, slotIndex, slotLabel })
             }
+            onOpenBatchLog={() => setBatchLogModalOpen(true)}
             onNavigateToSites={() => setActiveTab('sites')}
           />
         )}
@@ -744,6 +820,15 @@ export function App() {
         logs={activeUser.logs}
         disabledSites={activeUser.disabledSites}
         onConfirm={handleConfirmLogDose}
+      />
+
+      <BatchLogModal
+        isOpen={batchLogModalOpen}
+        onClose={() => setBatchLogModalOpen(false)}
+        protocols={activeUser.protocols}
+        logs={activeUser.logs}
+        disabledSites={activeUser.disabledSites}
+        onConfirmBatch={handleConfirmBatchLog}
       />
 
       <SettingsModal
