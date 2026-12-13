@@ -1,6 +1,8 @@
 import React, { useRef, useState } from 'react';
 import {
   AlertTriangle,
+  CalendarDays,
+  CalendarPlus,
   CheckCircle2,
   Download,
   FileSpreadsheet,
@@ -10,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import type { AppState, UserProfile } from '../types';
+import { exportLogsAsIcs, exportScheduleAsIcs } from '../utils/calendar';
 import {
   exportLogsAsCsv,
   exportStateAsJson,
@@ -73,8 +76,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs">
-      <div className="w-full max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl overflow-hidden">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 dark:border-slate-800">
+      <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl">
+        <div className="sticky top-0 z-10 flex items-center justify-between px-6 py-4 bg-white dark:bg-slate-900 border-b border-slate-100 dark:border-slate-800">
           <div className="flex items-center gap-2">
             <Shield className="w-5 h-5 text-teal-600 dark:text-teal-400" />
             <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
@@ -204,6 +207,64 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
               </div>
               <span className="font-mono text-xs text-slate-400">.csv</span>
+            </button>
+
+            <button
+              id="btn-export-schedule-ics"
+              type="button"
+              onClick={() => {
+                const count = exportScheduleAsIcs(activeUser.protocols, activeUser.name, 60);
+                setFeedback({
+                  type: count > 0 ? 'success' : 'error',
+                  text:
+                    count > 0
+                      ? `Exported ${count} scheduled doses (next 60 days) to Calendar (.ics).`
+                      : 'No active protocols with scheduled doses to export.',
+                });
+              }}
+              className="w-full flex items-center justify-between px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/50 hover:border-teal-500 transition-colors cursor-pointer"
+            >
+              <div className="flex items-center gap-3 text-left">
+                <CalendarPlus className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+                <div>
+                  <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    Export Schedule to Calendar · {activeUser.name}
+                  </div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400">
+                    Next 60 days of active doses with 15-min reminders (Apple, Google, Outlook)
+                  </div>
+                </div>
+              </div>
+              <span className="font-mono text-xs text-slate-400">.ics</span>
+            </button>
+
+            <button
+              id="btn-export-logs-ics"
+              type="button"
+              onClick={() => {
+                const count = exportLogsAsIcs(activeUser.logs, activeUser.name);
+                setFeedback({
+                  type: count > 0 ? 'success' : 'error',
+                  text:
+                    count > 0
+                      ? `Exported ${count} logged doses to Calendar (.ics).`
+                      : 'No logged doses to export yet.',
+                });
+              }}
+              className="w-full flex items-center justify-between px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/50 hover:border-teal-500 transition-colors cursor-pointer"
+            >
+              <div className="flex items-center gap-3 text-left">
+                <CalendarDays className="w-4 h-4 text-sky-600 dark:text-sky-400" />
+                <div>
+                  <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    Export Log History to Calendar · {activeUser.name}
+                  </div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400">
+                    Historical injections with site &amp; notes ({activeUser.logs.length} events)
+                  </div>
+                </div>
+              </div>
+              <span className="font-mono text-xs text-slate-400">.ics</span>
             </button>
           </div>
 

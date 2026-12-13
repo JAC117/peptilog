@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  CalendarPlus,
   ChevronLeft,
   ChevronRight,
   Flame,
@@ -8,6 +9,7 @@ import {
 } from 'lucide-react';
 import type { DoseLog, Protocol, Route } from '../types';
 import { formatNumber } from '../utils/calculations';
+import { exportLogsAsIcs, exportScheduleAsIcs } from '../utils/calendar';
 import {
   computeAdherenceStreak,
   getScheduledSlotsForDate,
@@ -145,7 +147,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2">
           <div className="px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-center gap-2 text-xs">
             <Flame className="w-4 h-4 text-amber-500" />
             <span className="text-slate-500 dark:text-slate-400">Streak:</span>
@@ -155,6 +157,24 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
             <span className="text-slate-500 dark:text-slate-400">30d Adherence:</span>
             <span className="font-mono font-bold text-teal-700 dark:text-teal-300">{adherence30d}%</span>
           </div>
+          <button
+            type="button"
+            onClick={() => exportScheduleAsIcs(protocols, undefined, 60)}
+            title="Export next 60 days of scheduled doses (.ics)"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-teal-500 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
+          >
+            <CalendarPlus className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
+            Schedule .ics
+          </button>
+          <button
+            type="button"
+            onClick={() => exportLogsAsIcs(logs)}
+            title="Export logged dose history (.ics)"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-teal-500 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
+          >
+            <CalendarPlus className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+            Logs .ics
+          </button>
         </div>
       </div>
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.0
+
+- Added inline interactive Front/Back **Body Map** site selection to each row in the **Log Multiple** modal.
+- Added RFC 5545 **Calendar Export (`.ics`)** for both upcoming 60-day protocol schedules (with 15-minute reminders) and logged dose history, accessible from the **Data** modal and the **History** header.
+
 ## 1.1.0
 
 - Rebranded application, add-on display name, and exports to **PepiLog**.

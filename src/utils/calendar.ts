@@ -1,0 +1,161 @@
+import type { DoseLog, Protocol } from '../types';
+import { formatNumber } from './calculations';
+import { formatScheduleLabel, getScheduledDoseCount, toLocalDateKey } from './schedule';
+import { ZONE_MAP } from './sites';
+import { downloadFile } from './storage';
+
+function pad(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+function formatIcsLocal(d: Date): string {
+  return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}T${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+}
+
+function formatIcsUtc(d: Date): string {
+  return `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}T${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}${pad(d.getUTCSeconds())}Z`;
+}
+
+function escapeIcsText(value: string): string {
+  return value
+    .replace(/\\/g, '\\\\')
+    .replace(/\r\n|\r|\n/g, '\\n')
+    .replace(/,/g, '\\,')
+    .replace(/;/g, '\\;');
+}
+
+function userSlug(userName?: string): string {
+  if (!userName) return '';
+  const cleaned = userName
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+  return cleaned ? `-${cleaned}` : '';
+}
+
+function buildCalendarDocument(calendarName: string, events: string[]): string {
+  const lines = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//PepiLog//Peptide Protocol Tracker//EN',
+    'CALSCALE:GREGORIAN',
+    'METHOD:PUBLISH',
+    `X-WR-CALNAME:${escapeIcsText(calendarName)}`,
+    ...events,
+    'END:VCALENDAR',
+    '',
+  ];
+  return lines.join('\r\n');
+}
+
+/**
+ * Exports upcoming scheduled doses for all active protocols as an RFC 5545 .ics calendar file.
+ */
+export function exportScheduleAsIcs(
+  protocols: Protocol[],
+  userName?: string,
+  daysAhead = 60
+): number {
+  const activeProtocols = protocols.filter((p) => p.active);
+  const now = new Date();
+  const dtStamp = formatIcsUtc(now);
+  const events: string[] = [];
+
+  for (let offset = 0; offset < daysAhead; offset++) {
+    const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
+    const dateKey = toLocalDateKey(day);
+
+    for (const proto of activeProtocols) {
+      const count = getScheduledDoseCount(proto, dateKey);
+      if (count <= 0) continue;
+
+      for (let slot = 0; slot < count; slot++) {
+        const hour = count === 2 ? (slot === 0 ? 8 : 20) : 8;
+        const slotLabel = count === 2 ? (slot === 0 ? 'AM' : 'PM') : 'Daily';
+        const start = new Date(day.getFullYear(), day.getMonth(), day.getDate(), hour, 0, 0);
+        const end = new Date(start.getTime() + 15 * 60 * 1000);
+
+        const summary = `PepiLog: ${proto.name} (${proto.doseAmount} ${proto.doseUnit} · ${formatNumber(proto.syringeUnits, 1)} IU)`;
+        const descParts = [
+          `Compound: ${proto.name}`,
+          `Slot: ${slotLabel}`,
+          `Dose: ${proto.doseAmount} ${proto.doseUnit}`,
+          `Draw: ${formatNumber(proto.syringeUnits, 1)} IU (${formatNumber(proto.volumeMl, 3)} mL)`,
+          `Route: ${proto.route}`,
+          `Schedule: ${formatScheduleLabel(proto)}`,
+        ];
+        if (proto.notes) descParts.push(`Notes: ${proto.notes}`);
+
+        const uid = `pepilog-sched-${proto.id}-${dateKey}-${slot}@pepilog.local`;
+
+        events.push(
+          [
+            'BEGIN:VEVENT',
+            `UID:${uid}`,
+            `DTSTAMP:${dtStamp}`,
+            `DTSTART:${formatIcsLocal(start)}`,
+            `DTEND:${formatIcsLocal(end)}`,
+            `SUMMARY:${escapeIcsText(summary)}`,
+            `DESCRIPTION:${escapeIcsText(descParts.join('\n'))}`,
+            'BEGIN:VALARM',
+            'TRIGGER:-PT15M',
+            'ACTION:DISPLAY',
+            `DESCRIPTION:${escapeIcsText(summary)}`,
+            'END:VALARM',
+            'END:VEVENT',
+          ].join('\r\n')
+        );
+      }
+    }
+  }
+
+  const calTitle = userName ? `PepiLog Schedule (${userName})` : 'PepiLog Schedule';
+  const ics = buildCalendarDocument(calTitle, events);
+  const dateStr = toLocalDateKey(now);
+  downloadFile(ics, `pepilog${userSlug(userName)}-schedule-${dateStr}.ics`, 'text/calendar;charset=utf-8');
+  return events.length;
+}
+
+/**
+ * Exports logged dose history as an RFC 5545 .ics calendar file.
+ */
+export function exportLogsAsIcs(logs: DoseLog[], userName?: string): number {
+  const now = new Date();
+  const dtStamp = formatIcsUtc(now);
+  const sorted = [...logs].sort(
+    (a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()
+  );
+
+  const events = sorted.map((log) => {
+    const start = new Date(log.timestamp);
+    const end = new Date(start.getTime() + 15 * 60 * 1000);
+    const siteLabel = ZONE_MAP[log.siteId]?.label ?? log.siteId;
+    const summary = `PepiLog: ${log.protocolName} (${log.doseAmount} ${log.doseUnit})`;
+    const descParts = [
+      `Compound: ${log.protocolName}`,
+      `Dose: ${log.doseAmount} ${log.doseUnit}`,
+      `Draw: ${formatNumber(log.syringeUnits, 1)} IU (${formatNumber(log.volumeMl, 3)} mL)`,
+      `Route: ${log.route}`,
+      `Injection Site: ${siteLabel}`,
+    ];
+    if (log.notes) descParts.push(`Notes: ${log.notes}`);
+
+    return [
+      'BEGIN:VEVENT',
+      `UID:pepilog-log-${log.id}@pepilog.local`,
+      `DTSTAMP:${dtStamp}`,
+      `DTSTART:${formatIcsUtc(start)}`,
+      `DTEND:${formatIcsUtc(end)}`,
+      `SUMMARY:${escapeIcsText(summary)}`,
+      `DESCRIPTION:${escapeIcsText(descParts.join('\n'))}`,
+      `LOCATION:${escapeIcsText(siteLabel)}`,
+      'END:VEVENT',
+    ].join('\r\n');
+  });
+
+  const calTitle = userName ? `PepiLog History (${userName})` : 'PepiLog History';
+  const ics = buildCalendarDocument(calTitle, events);
+  const dateStr = toLocalDateKey(now);
+  downloadFile(ics, `pepilog${userSlug(userName)}-logs-${dateStr}.ics`, 'text/calendar;charset=utf-8');
+  return events.length;
+}
