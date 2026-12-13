@@ -89,6 +89,8 @@ export function saveAppState(state: AppState): void {
 
 export type StorageMode = 'local' | 'ha-server' | 'ha-local';
 
+let addonDownloadSupported = false;
+
 export async function checkAddonHealth(): Promise<{
   available: boolean;
   persistOnServer: boolean;
@@ -108,6 +110,7 @@ export async function checkAddonHealth(): Promise<{
     if (!data || data.ok !== true) {
       return { available: false, persistOnServer: false };
     }
+    addonDownloadSupported = true;
     return { available: true, persistOnServer: Boolean(data.persistOnServer) };
   } catch {
     return { available: false, persistOnServer: false };
@@ -202,16 +205,56 @@ export async function saveRemoteUsers(
   }
 }
 
-export function downloadFile(content: string, filename: string, mimeType: string): void {
+function triggerBrowserBlobDownload(
+  content: string,
+  filename: string,
+  mimeType: string
+): void {
   const blob = new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
   a.download = filename;
+  a.rel = 'noopener';
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+export function downloadFile(content: string, filename: string, mimeType: string): void {
+  if (!addonDownloadSupported) {
+    triggerBrowserBlobDownload(content, filename, mimeType);
+    return;
+  }
+
+  void (async () => {
+    try {
+      const res = await fetch('./api/download', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ filename, mimeType, content }),
+      });
+      if (!res.ok) {
+        triggerBrowserBlobDownload(content, filename, mimeType);
+        return;
+      }
+      const data = (await res.json()) as { token?: string } | null;
+      if (!data?.token) {
+        triggerBrowserBlobDownload(content, filename, mimeType);
+        return;
+      }
+      const a = document.createElement('a');
+      a.href = `./api/download/${encodeURIComponent(data.token)}`;
+      a.download = filename;
+      a.rel = 'noopener';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    } catch {
+      triggerBrowserBlobDownload(content, filename, mimeType);
+    }
+  })();
 }
 
 export function exportStateAsJson(state: AppState): void {

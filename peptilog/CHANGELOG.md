@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.1
+
+- Added server-backed `/api/download` attachment endpoints (`Content-Disposition: attachment`) so JSON, CSV, and `.ics` calendar exports download directly to the user's device inside Home Assistant Ingress and the iOS/Android Companion App.
+
 ## 1.2.0
 
 - Added inline interactive Front/Back **Body Map** site selection to each row in the **Log Multiple** modal.

@@ -1,4 +1,5 @@
 import http from 'node:http';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,6 +11,25 @@ const STATE_FILE = path.join(DATA_DIR, 'peptilog-state.json');
 const OPTIONS_FILE = path.join(DATA_DIR, 'options.json');
 const PORT = Number(process.env.PORT || 8099);
 const MAX_BODY_BYTES = 10 * 1024 * 1024; // 10 MB
+
+const DOWNLOAD_TTL_MS = 60 * 1000;
+const MAX_PENDING_DOWNLOADS = 20;
+const ALLOWED_EXPORT_MIME_TYPES = {
+  'application/json': 'application/json; charset=utf-8',
+  'text/csv': 'text/csv; charset=utf-8',
+  'text/calendar': 'text/calendar; charset=utf-8',
+};
+const SAFE_EXPORT_FILENAME_RE = /^[a-zA-Z0-9._-]{1,120}\.(json|csv|ics)$/i;
+const pendingDownloads = new Map();
+
+function pruneExpiredDownloads() {
+  const now = Date.now();
+  for (const [token, entry] of pendingDownloads.entries()) {
+    if (entry.expiresAt <= now) {
+      pendingDownloads.delete(token);
+    }
+  }
+}
 
 // Home Assistant Supervisor Ingress proxy IP and local container loopback addresses
 const ALLOWED_INGRESS_IPS = new Set([
@@ -197,6 +217,89 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       sendJson(res, 200, { ok: true, persistOnServer, ingressOnly }, req.method);
+      return;
+    }
+
+    // Native HTTP attachment download endpoints for Home Assistant Ingress & Companion App
+    if (pathname === '/api/download') {
+      if (req.method !== 'POST') {
+        sendText(res, 405, 'Method Not Allowed', req.method);
+        return;
+      }
+      pruneExpiredDownloads();
+      let parsed;
+      try {
+        const body = await readRequestBody(req);
+        parsed = JSON.parse(body);
+      } catch (err) {
+        if (err instanceof PayloadTooLargeError) {
+          sendJson(res, 413, { error: 'Export payload exceeds 10 MB limit' });
+          return;
+        }
+        sendJson(res, 400, { error: 'Invalid JSON request body' });
+        return;
+      }
+
+      const filename = typeof parsed?.filename === 'string' ? parsed.filename.trim() : '';
+      const rawMime =
+        typeof parsed?.mimeType === 'string'
+          ? parsed.mimeType.split(';')[0].trim().toLowerCase()
+          : '';
+      const content = typeof parsed?.content === 'string' ? parsed.content : null;
+
+      if (!SAFE_EXPORT_FILENAME_RE.test(filename) || content === null) {
+        sendJson(res, 400, { error: 'Invalid filename or export content' });
+        return;
+      }
+      const resolvedMime = ALLOWED_EXPORT_MIME_TYPES[rawMime];
+      if (!resolvedMime) {
+        sendJson(res, 400, { error: 'Unsupported export MIME type' });
+        return;
+      }
+
+      if (pendingDownloads.size >= MAX_PENDING_DOWNLOADS) {
+        const oldestKey = pendingDownloads.keys().next().value;
+        if (oldestKey) pendingDownloads.delete(oldestKey);
+      }
+
+      const token = crypto.randomBytes(24).toString('hex');
+      pendingDownloads.set(token, {
+        filename,
+        mimeType: resolvedMime,
+        buffer: Buffer.from(content, 'utf-8'),
+        expiresAt: Date.now() + DOWNLOAD_TTL_MS,
+      });
+
+      sendJson(res, 200, { token, filename });
+      return;
+    }
+
+    if (pathname.startsWith('/api/download/')) {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        sendText(res, 405, 'Method Not Allowed', req.method);
+        return;
+      }
+      pruneExpiredDownloads();
+      const token = pathname.slice('/api/download/'.length);
+      if (!/^[a-f0-9]{48}$/.test(token)) {
+        sendText(res, 404, 'Not Found', req.method);
+        return;
+      }
+      const entry = pendingDownloads.get(token);
+      if (!entry || entry.expiresAt <= Date.now()) {
+        pendingDownloads.delete(token);
+        sendText(res, 404, 'Download link expired', req.method);
+        return;
+      }
+
+      res.writeHead(200, {
+        'Content-Type': entry.mimeType,
+        'Content-Disposition': `attachment; filename="${entry.filename}"`,
+        'Content-Length': entry.buffer.length,
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      res.end(req.method === 'HEAD' ? undefined : entry.buffer);
       return;
     }
 
