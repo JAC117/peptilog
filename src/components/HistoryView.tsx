@@ -20,6 +20,7 @@ import { ZONE_MAP } from '../utils/sites';
 interface HistoryViewProps {
   protocols: Protocol[];
   logs: DoseLog[];
+  userName?: string;
   onDeleteLog: (logId: string) => void;
 }
 
@@ -28,6 +29,7 @@ const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 export const HistoryView: React.FC<HistoryViewProps> = ({
   protocols,
   logs,
+  userName,
   onDeleteLog,
 }) => {
   const today = useMemo(() => new Date(), []);
@@ -159,7 +161,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
           </div>
           <button
             type="button"
-            onClick={() => exportScheduleAsIcs(protocols, undefined, 60)}
+            onClick={() => exportScheduleAsIcs(protocols, userName, 60)}
             title="Export next 60 days of scheduled doses (.ics)"
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-teal-500 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
           >
@@ -168,7 +170,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => exportLogsAsIcs(logs)}
+            onClick={() => exportLogsAsIcs(logs, userName)}
             title="Export logged dose history (.ics)"
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-teal-500 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
           >

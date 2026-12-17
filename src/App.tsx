@@ -22,6 +22,7 @@ import type {
 } from './types';
 import { toMg } from './utils/calculations';
 import { toLocalDateKey } from './utils/schedule';
+import { mergeUsersThreeWay } from './utils/syncMerge';
 import {
   checkAddonHealth,
   fetchRemoteUsers,
@@ -42,6 +43,18 @@ import { LogDoseModal } from './components/LogDoseModal';
 import { ProtocolModal } from './components/ProtocolModal';
 import { SettingsModal } from './components/SettingsModal';
 import { UserSwitcher } from './components/UserSwitcher';
+
+const MAX_CONFLICT_RETRIES = 3;
+
+function parseSyncedUsers(json: string): UserProfile[] {
+  if (!json) return [];
+  try {
+    const parsed: unknown = JSON.parse(json);
+    return Array.isArray(parsed) ? (parsed as UserProfile[]) : [];
+  } catch {
+    return [];
+  }
+}
 
 type TabId = 'dashboard' | 'calculator' | 'sites' | 'inventory' | 'history';
 
@@ -110,6 +123,7 @@ export function App() {
     }
 
     syncInFlightRef.current = true;
+    let conflictRetries = 0;
     try {
       while (remoteEnabledRef.current) {
         const snapshotUsers = usersRef.current;
@@ -129,9 +143,29 @@ export function App() {
             break;
           }
         } else if (result.status === 'conflict') {
-          syncPendingRef.current = false;
-          applyRemoteUsers(result.users, result.revision);
-          break;
+          // Another device saved first: re-apply this device's changes on top of the
+          // newer server copy instead of discarding them, then save the merged result.
+          conflictRetries += 1;
+          const base = parseSyncedUsers(lastSyncedUsersJsonRef.current);
+          const localAtConflict = usersRef.current;
+          const merged = mergeUsersThreeWay(base, localAtConflict, result.users);
+          remoteRevisionRef.current = result.revision;
+          lastSyncedUsersJsonRef.current = JSON.stringify(result.users);
+          usersRef.current = merged;
+          setState((prev) => {
+            const users =
+              prev.users === localAtConflict
+                ? merged
+                : mergeUsersThreeWay(base, prev.users, result.users);
+            return {
+              ...prev,
+              users,
+              activeUserId: users.some((u) => u.id === prev.activeUserId)
+                ? prev.activeUserId
+                : users[0].id,
+            };
+          });
+          if (conflictRetries >= MAX_CONFLICT_RETRIES) break;
         } else {
           break;
         }
@@ -139,7 +173,7 @@ export function App() {
     } finally {
       syncInFlightRef.current = false;
     }
-  }, [applyRemoteUsers]);
+  }, []);
 
   // Detect Home Assistant add-on backend and hydrate/seed persistent /data storage
   useEffect(() => {
@@ -744,6 +778,7 @@ export function App() {
           <HistoryView
             protocols={activeUser.protocols}
             logs={activeUser.logs}
+            userName={activeUser.name}
             onDeleteLog={handleDeleteLog}
           />
         )}

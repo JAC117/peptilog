@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.2
+
+- Fixed multi-device sync conflicts silently discarding doses logged on this device: changes are now three-way merged onto the newer server copy (logs, protocols, inventory, disabled sites; vial `remainingMg` and inventory quantities combine both devices' deltas).
+- Fixed **Log Dose** and **Log Multiple** forms resetting in-progress edits when a background Home Assistant sync refresh arrived while open.
+- Batch log entries now stay on the same calendar day when logged just before midnight.
+- `.ics` exports now fold long lines to 75 octets per RFC 5545; History-tab exports include the profile name in the filename and calendar title; schedule events no longer label non-daily protocols as "Daily".
+- Dashboard checklist labels single doses of non-daily protocols as "Scheduled Dose" instead of "Daily Dose".
+- Export download links now allow at most 3 GETs within their 60-second lifetime.
+
 ## 1.2.1
 
 - Added server-backed `/api/download` attachment endpoints (`Content-Disposition: attachment`) so JSON, CSV, and `.ics` calendar exports download directly to the user's device inside Home Assistant Ingress and the iOS/Android Companion App.

@@ -2,7 +2,7 @@ import type { DoseLog, Protocol } from '../types';
 import { formatNumber } from './calculations';
 import { formatScheduleLabel, getScheduledDoseCount, toLocalDateKey } from './schedule';
 import { ZONE_MAP } from './sites';
-import { downloadFile } from './storage';
+import { downloadFile, userFilenameSlug } from './storage';
 
 function pad(n: number): string {
   return String(n).padStart(2, '0');
@@ -24,16 +24,37 @@ function escapeIcsText(value: string): string {
     .replace(/;/g, '\\;');
 }
 
-function userSlug(userName?: string): string {
-  if (!userName) return '';
-  const cleaned = userName
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-|-$/g, '');
-  return cleaned ? `-${cleaned}` : '';
+const ICS_MAX_LINE_OCTETS = 75;
+const utf8 = new TextEncoder();
+
+/**
+ * Folds a content line to at most 75 octets per physical line (RFC 5545 §3.1).
+ * Continuation lines start with a single space, which counts toward their 75 octets.
+ * Splits only between code points so multi-byte UTF-8 characters stay intact.
+ */
+export function foldIcsLine(line: string): string {
+  if (utf8.encode(line).length <= ICS_MAX_LINE_OCTETS) return line;
+  const parts: string[] = [];
+  let current = '';
+  let currentOctets = 0;
+  let limit = ICS_MAX_LINE_OCTETS;
+  for (const ch of line) {
+    const chOctets = utf8.encode(ch).length;
+    if (currentOctets + chOctets > limit) {
+      parts.push(current);
+      current = ch;
+      currentOctets = chOctets;
+      limit = ICS_MAX_LINE_OCTETS - 1;
+    } else {
+      current += ch;
+      currentOctets += chOctets;
+    }
+  }
+  parts.push(current);
+  return parts.join('\r\n ');
 }
 
-function buildCalendarDocument(calendarName: string, events: string[]): string {
+function buildCalendarDocument(calendarName: string, events: string[][]): string {
   const lines = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
@@ -41,11 +62,10 @@ function buildCalendarDocument(calendarName: string, events: string[]): string {
     'CALSCALE:GREGORIAN',
     'METHOD:PUBLISH',
     `X-WR-CALNAME:${escapeIcsText(calendarName)}`,
-    ...events,
+    ...events.flat(),
     'END:VCALENDAR',
-    '',
   ];
-  return lines.join('\r\n');
+  return lines.map(foldIcsLine).join('\r\n') + '\r\n';
 }
 
 /**
@@ -59,7 +79,7 @@ export function exportScheduleAsIcs(
   const activeProtocols = protocols.filter((p) => p.active);
   const now = new Date();
   const dtStamp = formatIcsUtc(now);
-  const events: string[] = [];
+  const events: string[][] = [];
 
   for (let offset = 0; offset < daysAhead; offset++) {
     const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
@@ -71,14 +91,13 @@ export function exportScheduleAsIcs(
 
       for (let slot = 0; slot < count; slot++) {
         const hour = count === 2 ? (slot === 0 ? 8 : 20) : 8;
-        const slotLabel = count === 2 ? (slot === 0 ? 'AM' : 'PM') : 'Daily';
         const start = new Date(day.getFullYear(), day.getMonth(), day.getDate(), hour, 0, 0);
         const end = new Date(start.getTime() + 15 * 60 * 1000);
 
         const summary = `PepiLog: ${proto.name} (${proto.doseAmount} ${proto.doseUnit} · ${formatNumber(proto.syringeUnits, 1)} IU)`;
         const descParts = [
           `Compound: ${proto.name}`,
-          `Slot: ${slotLabel}`,
+          ...(count === 2 ? [`Slot: ${slot === 0 ? 'AM' : 'PM'}`] : []),
           `Dose: ${proto.doseAmount} ${proto.doseUnit}`,
           `Draw: ${formatNumber(proto.syringeUnits, 1)} IU (${formatNumber(proto.volumeMl, 3)} mL)`,
           `Route: ${proto.route}`,
@@ -88,23 +107,21 @@ export function exportScheduleAsIcs(
 
         const uid = `pepilog-sched-${proto.id}-${dateKey}-${slot}@pepilog.local`;
 
-        events.push(
-          [
-            'BEGIN:VEVENT',
-            `UID:${uid}`,
-            `DTSTAMP:${dtStamp}`,
-            `DTSTART:${formatIcsLocal(start)}`,
-            `DTEND:${formatIcsLocal(end)}`,
-            `SUMMARY:${escapeIcsText(summary)}`,
-            `DESCRIPTION:${escapeIcsText(descParts.join('\n'))}`,
-            'BEGIN:VALARM',
-            'TRIGGER:-PT15M',
-            'ACTION:DISPLAY',
-            `DESCRIPTION:${escapeIcsText(summary)}`,
-            'END:VALARM',
-            'END:VEVENT',
-          ].join('\r\n')
-        );
+        events.push([
+          'BEGIN:VEVENT',
+          `UID:${uid}`,
+          `DTSTAMP:${dtStamp}`,
+          `DTSTART:${formatIcsLocal(start)}`,
+          `DTEND:${formatIcsLocal(end)}`,
+          `SUMMARY:${escapeIcsText(summary)}`,
+          `DESCRIPTION:${escapeIcsText(descParts.join('\n'))}`,
+          'BEGIN:VALARM',
+          'TRIGGER:-PT15M',
+          'ACTION:DISPLAY',
+          `DESCRIPTION:${escapeIcsText(summary)}`,
+          'END:VALARM',
+          'END:VEVENT',
+        ]);
       }
     }
   }
@@ -112,7 +129,7 @@ export function exportScheduleAsIcs(
   const calTitle = userName ? `PepiLog Schedule (${userName})` : 'PepiLog Schedule';
   const ics = buildCalendarDocument(calTitle, events);
   const dateStr = toLocalDateKey(now);
-  downloadFile(ics, `pepilog${userSlug(userName)}-schedule-${dateStr}.ics`, 'text/calendar;charset=utf-8');
+  downloadFile(ics, `pepilog${userFilenameSlug(userName)}-schedule-${dateStr}.ics`, 'text/calendar;charset=utf-8');
   return events.length;
 }
 
@@ -122,11 +139,11 @@ export function exportScheduleAsIcs(
 export function exportLogsAsIcs(logs: DoseLog[], userName?: string): number {
   const now = new Date();
   const dtStamp = formatIcsUtc(now);
-  const sorted = [...logs].sort(
-    (a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()
-  );
+  const sorted = logs
+    .filter((log) => !Number.isNaN(new Date(log.timestamp).getTime()))
+    .sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
 
-  const events = sorted.map((log) => {
+  const events = sorted.map((log): string[] => {
     const start = new Date(log.timestamp);
     const end = new Date(start.getTime() + 15 * 60 * 1000);
     const siteLabel = ZONE_MAP[log.siteId]?.label ?? log.siteId;
@@ -150,12 +167,12 @@ export function exportLogsAsIcs(logs: DoseLog[], userName?: string): number {
       `DESCRIPTION:${escapeIcsText(descParts.join('\n'))}`,
       `LOCATION:${escapeIcsText(siteLabel)}`,
       'END:VEVENT',
-    ].join('\r\n');
+    ];
   });
 
   const calTitle = userName ? `PepiLog History (${userName})` : 'PepiLog History';
   const ics = buildCalendarDocument(calTitle, events);
   const dateStr = toLocalDateKey(now);
-  downloadFile(ics, `pepilog${userSlug(userName)}-logs-${dateStr}.ics`, 'text/calendar;charset=utf-8');
+  downloadFile(ics, `pepilog${userFilenameSlug(userName)}-logs-${dateStr}.ics`, 'text/calendar;charset=utf-8');
   return events.length;
 }

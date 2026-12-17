@@ -1,0 +1,158 @@
+import type { InjectionZoneId, InventoryItem, Protocol, UserProfile } from '../types';
+
+/**
+ * Three-way merge used when a save to the Home Assistant add-on is rejected with a
+ * conflict (another device saved first). Starting from `base` (the last state both sides
+ * agreed on), changes made on this device (`local`) are re-applied on top of the newer
+ * server copy (`remote`) so neither device's doses, protocols or inventory are lost.
+ *
+ * Rules, per entity id:
+ * - unchanged locally → take the remote version (including remote deletions)
+ * - changed locally, unchanged remotely → take the local version
+ * - changed on both sides → merge field by field; counters such as a vial's remainingMg
+ *   or an inventory quantity combine both sides' deltas
+ * - added on either side → keep it
+ * - deleted locally → drop it; deleted remotely but edited locally → keep the local edit
+ */
+
+type Rec = Record<string, unknown>;
+
+function isEqual(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+function mergeFields<T extends object>(
+  base: T,
+  local: T,
+  remote: T,
+  counterFields: readonly string[] = []
+): T {
+  const b = base as Rec;
+  const l = local as Rec;
+  const r = remote as Rec;
+  const result: Rec = { ...r };
+  const keys = new Set([...Object.keys(b), ...Object.keys(l), ...Object.keys(r)]);
+  for (const key of keys) {
+    if (isEqual(l[key], b[key])) continue; // not changed locally: remote value stands
+    const bv = b[key];
+    const lv = l[key];
+    const rv = r[key];
+    if (
+      counterFields.includes(key) &&
+      typeof bv === 'number' &&
+      typeof lv === 'number' &&
+      typeof rv === 'number'
+    ) {
+      result[key] = Number((rv + (lv - bv)).toFixed(6));
+      continue;
+    }
+    if (lv === undefined) {
+      delete result[key];
+    } else {
+      result[key] = lv;
+    }
+  }
+  return result as T;
+}
+
+function mergeEntityList<T extends { id: string }>(
+  base: T[],
+  local: T[],
+  remote: T[],
+  mergeItem: (b: T, l: T, r: T) => T,
+  newLocalPlacement: 'prepend' | 'append'
+): T[] {
+  const baseMap = new Map(base.map((x) => [x.id, x]));
+  const localMap = new Map(local.map((x) => [x.id, x]));
+  const remoteIds = new Set(remote.map((x) => x.id));
+
+  const merged: T[] = [];
+  for (const r of remote) {
+    const b = baseMap.get(r.id);
+    const l = localMap.get(r.id);
+    if (!l) {
+      // Deleted locally (drop) or added remotely (keep)
+      if (!b) merged.push(r);
+      continue;
+    }
+    if (!b) {
+      // Added on both sides with the same id: prefer this device's copy
+      merged.push(l);
+    } else if (isEqual(l, b)) {
+      merged.push(r);
+    } else if (isEqual(r, b)) {
+      merged.push(l);
+    } else {
+      merged.push(mergeItem(b, l, r));
+    }
+  }
+
+  const localOnly = local.filter((l) => {
+    if (remoteIds.has(l.id)) return false;
+    const b = baseMap.get(l.id);
+    // Added locally, or edited locally after a remote deletion
+    return !b || !isEqual(l, b);
+  });
+
+  return newLocalPlacement === 'prepend' ? [...localOnly, ...merged] : [...merged, ...localOnly];
+}
+
+function mergeProtocol(b: Protocol, l: Protocol, r: Protocol): Protocol {
+  const localReset = l.reconstitutedDate !== b.reconstitutedDate;
+  const remoteReset = r.reconstitutedDate !== b.reconstitutedDate;
+  // Combine vial deductions from both devices only while both still track the same vial
+  const merged = mergeFields(b, l, r, localReset || remoteReset ? [] : ['remainingMg']);
+  if (localReset) {
+    merged.reconstitutedDate = l.reconstitutedDate;
+    merged.remainingMg = l.remainingMg;
+  } else if (remoteReset) {
+    merged.reconstitutedDate = r.reconstitutedDate;
+    merged.remainingMg = r.remainingMg;
+  }
+  merged.remainingMg = Math.min(
+    Math.max(0, merged.remainingMg),
+    Math.max(merged.vialQuantityMg, 0)
+  );
+  return merged;
+}
+
+function mergeInventoryItem(b: InventoryItem, l: InventoryItem, r: InventoryItem): InventoryItem {
+  const merged = mergeFields(b, l, r, ['quantity']);
+  merged.quantity = Math.max(0, merged.quantity);
+  return merged;
+}
+
+function mergeSiteSet(
+  base: InjectionZoneId[],
+  local: InjectionZoneId[],
+  remote: InjectionZoneId[]
+): InjectionZoneId[] {
+  const baseSet = new Set(base);
+  const localSet = new Set(local);
+  const result = remote.filter((s) => localSet.has(s) || !baseSet.has(s));
+  for (const s of local) {
+    if (!baseSet.has(s) && !result.includes(s)) result.push(s);
+  }
+  return result;
+}
+
+function mergeUser(b: UserProfile, l: UserProfile, r: UserProfile): UserProfile {
+  const scalars = mergeFields(b, l, r);
+  return {
+    ...scalars,
+    protocols: mergeEntityList(b.protocols, l.protocols, r.protocols, mergeProtocol, 'append'),
+    logs: mergeEntityList(b.logs, l.logs, r.logs, (bb, ll, rr) => mergeFields(bb, ll, rr), 'prepend'),
+    inventory: mergeEntityList(b.inventory, l.inventory, r.inventory, mergeInventoryItem, 'append'),
+    disabledSites: mergeSiteSet(b.disabledSites, l.disabledSites, r.disabledSites),
+  };
+}
+
+export function mergeUsersThreeWay(
+  base: UserProfile[],
+  local: UserProfile[],
+  remote: UserProfile[]
+): UserProfile[] {
+  const merged = mergeEntityList(base, local, remote, mergeUser, 'append');
+  return merged.length > 0 ? merged : remote;
+}

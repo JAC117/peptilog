@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   CheckCircle2,
   Layers,
@@ -9,7 +9,11 @@ import {
 } from 'lucide-react';
 import type { DoseLog, InjectionZoneId, MassUnit, Protocol } from '../types';
 import { calculateReconstitution, formatNumber } from '../utils/calculations';
-import { getScheduledSlotsForDate, toLocalDateKey } from '../utils/schedule';
+import {
+  computeBatchTimestamps,
+  getScheduledSlotsForDate,
+  toLocalDateKey,
+} from '../utils/schedule';
 import {
   computeZoneStates,
   formatRelativeRecency,
@@ -56,88 +60,100 @@ function toDatetimeLocalValue(d: Date): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-export const BatchLogModal: React.FC<BatchLogModalProps> = ({
-  isOpen,
+// Assign distinct recommended sites sequentially for each selected row
+function assignDistinctSites(
+  drafts: DraftRow[],
+  existingLogs: DoseLog[],
+  disabled: InjectionZoneId[]
+): DraftRow[] {
+  const usedInBatch = new Set<InjectionZoneId>();
+  return drafts.map((row) => {
+    const rec =
+      getRecommendedSite(
+        existingLogs,
+        [...disabled, ...Array.from(usedInBatch)],
+        row.protocol.route
+      ) ?? getRecommendedSite(existingLogs, disabled, row.protocol.route);
+    const siteId = rec?.meta.id ?? 'abd-lu';
+    if (row.selected) {
+      usedInBatch.add(siteId);
+    }
+    return { ...row, siteId };
+  });
+}
+
+function buildInitialRows(
+  protocols: Protocol[],
+  logs: DoseLog[],
+  disabledSites: InjectionZoneId[],
+  now: Date
+): DraftRow[] {
+  const todayKey = toLocalDateKey(now);
+  const todaySlots = getScheduledSlotsForDate(protocols, logs, todayKey);
+  const pendingSlots = todaySlots.filter((s) => !s.logged);
+
+  const activeProtocols = protocols.filter((p) => p.active);
+  const includedProtocolIds = new Set(pendingSlots.map((s) => s.protocol.id));
+
+  const initialDrafts: DraftRow[] = [
+    ...pendingSlots.map((slot) => ({
+      rowKey: `${slot.protocol.id}-slot-${slot.slotIndex}`,
+      protocol: slot.protocol,
+      slotIndex: slot.slotIndex,
+      slotLabel: slot.slotLabel,
+      selected: true,
+      doseAmount: String(slot.protocol.doseAmount),
+      doseUnit: slot.protocol.doseUnit,
+      siteId: 'abd-lu' as InjectionZoneId,
+    })),
+    ...activeProtocols
+      .filter((p) => !includedProtocolIds.has(p.id))
+      .map((p) => ({
+        rowKey: `${p.id}-adhoc`,
+        protocol: p,
+        slotIndex: undefined,
+        slotLabel: 'Ad-hoc Dose',
+        selected: pendingSlots.length === 0,
+        doseAmount: String(p.doseAmount),
+        doseUnit: p.doseUnit,
+        siteId: 'abd-lu' as InjectionZoneId,
+      })),
+  ];
+
+  return assignDistinctSites(initialDrafts, logs, disabledSites);
+}
+
+/**
+ * Mounts the form only while open so its draft rows are initialized once per opening.
+ * Background sync updates to protocols/logs must not reset in-progress edits.
+ */
+export const BatchLogModal: React.FC<BatchLogModalProps> = ({ isOpen, ...rest }) => {
+  if (!isOpen) return null;
+  return <BatchLogForm {...rest} />;
+};
+
+const BatchLogForm: React.FC<Omit<BatchLogModalProps, 'isOpen'>> = ({
   onClose,
   protocols,
   logs,
   disabledSites,
   onConfirmBatch,
 }) => {
-  const [rows, setRows] = useState<DraftRow[]>([]);
+  const [openedAt] = useState(() => new Date());
+  const [rows, setRows] = useState<DraftRow[]>(() =>
+    buildInitialRows(protocols, logs, disabledSites, openedAt)
+  );
   const [openMapRowKey, setOpenMapRowKey] = useState<string | null>(null);
   const [mapViewSide, setMapViewSide] = useState<'front' | 'back'>('front');
-  const [timestampLocal, setTimestampLocal] = useState<string>('');
+  const [timestampLocal, setTimestampLocal] = useState<string>(() =>
+    toDatetimeLocalValue(openedAt)
+  );
   const [sharedNotes, setSharedNotes] = useState<string>('');
 
   const zoneStates = useMemo(
     () => computeZoneStates(logs, disabledSites),
     [logs, disabledSites]
   );
-
-  // Assign distinct recommended sites sequentially for each selected row
-  const assignDistinctSites = (
-    drafts: DraftRow[],
-    existingLogs: DoseLog[],
-    disabled: InjectionZoneId[]
-  ): DraftRow[] => {
-    const usedInBatch = new Set<InjectionZoneId>();
-    return drafts.map((row) => {
-      const rec =
-        getRecommendedSite(
-          existingLogs,
-          [...disabled, ...Array.from(usedInBatch)],
-          row.protocol.route
-        ) ?? getRecommendedSite(existingLogs, disabled, row.protocol.route);
-      const siteId = rec?.meta.id ?? 'abd-lu';
-      if (row.selected) {
-        usedInBatch.add(siteId);
-      }
-      return { ...row, siteId };
-    });
-  };
-
-  useEffect(() => {
-    if (!isOpen) return;
-    const now = new Date();
-    const todayKey = toLocalDateKey(now);
-    const todaySlots = getScheduledSlotsForDate(protocols, logs, todayKey);
-    const pendingSlots = todaySlots.filter((s) => !s.logged);
-
-    const activeProtocols = protocols.filter((p) => p.active);
-    const includedProtocolIds = new Set(pendingSlots.map((s) => s.protocol.id));
-
-    const initialDrafts: DraftRow[] = [
-      ...pendingSlots.map((slot) => ({
-        rowKey: `${slot.protocol.id}-slot-${slot.slotIndex}`,
-        protocol: slot.protocol,
-        slotIndex: slot.slotIndex,
-        slotLabel: slot.slotLabel,
-        selected: true,
-        doseAmount: String(slot.protocol.doseAmount),
-        doseUnit: slot.protocol.doseUnit,
-        siteId: 'abd-lu' as InjectionZoneId,
-      })),
-      ...activeProtocols
-        .filter((p) => !includedProtocolIds.has(p.id))
-        .map((p) => ({
-          rowKey: `${p.id}-adhoc`,
-          protocol: p,
-          slotIndex: undefined,
-          slotLabel: 'Ad-hoc Dose',
-          selected: pendingSlots.length === 0,
-          doseAmount: String(p.doseAmount),
-          doseUnit: p.doseUnit,
-          siteId: 'abd-lu' as InjectionZoneId,
-        })),
-    ];
-
-    setRows(assignDistinctSites(initialDrafts, logs, disabledSites));
-    setOpenMapRowKey(null);
-    setMapViewSide('front');
-    setTimestampLocal(toDatetimeLocalValue(now));
-    setSharedNotes('');
-  }, [isOpen, protocols, logs, disabledSites]);
 
   const evaluatedRows = useMemo(() => {
     return rows.map((row) => {
@@ -170,8 +186,6 @@ export const BatchLogModal: React.FC<BatchLogModalProps> = ({
       };
     });
   }, [rows]);
-
-  if (!isOpen) return null;
 
   const selectedRows = evaluatedRows.filter((r) => r.selected);
   const canSubmit = selectedRows.length > 0 && selectedRows.every((r) => r.valid);
@@ -208,8 +222,10 @@ export const BatchLogModal: React.FC<BatchLogModalProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!canSubmit) return;
-    const baseTime = timestampLocal ? new Date(timestampLocal) : new Date();
+    const parsedTime = timestampLocal ? new Date(timestampLocal) : new Date();
+    const baseTime = Number.isNaN(parsedTime.getTime()) ? new Date() : parsedTime;
     const noteText = sharedNotes.trim() || undefined;
+    const timestamps = computeBatchTimestamps(baseTime, selectedRows.length);
 
     const entries: BatchLogEntry[] = selectedRows.map((r, idx) => ({
       protocol: r.protocol,
@@ -218,8 +234,7 @@ export const BatchLogModal: React.FC<BatchLogModalProps> = ({
       syringeUnits: r.syringeUnits,
       volumeMl: r.volumeMl,
       siteId: r.siteId,
-      // Offset by 1 second per entry so ordering is deterministic
-      timestamp: new Date(baseTime.getTime() + idx * 1000).toISOString(),
+      timestamp: timestamps[idx],
       slotIndex: r.slotIndex,
       notes: noteText,
     }));

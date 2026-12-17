@@ -15,7 +15,7 @@ A responsive, privacy-first web application and self-contained Home Assistant Ad
 
 ## Home Assistant Add-on Configuration Guide
 
-The `peptilog/` directory in this repository is a self-contained Home Assistant Add-on with multi-architecture support (`aarch64`, `amd64`, `armv7`) and native **Home Assistant Ingress**.
+The `peptilog/` directory in this repository is a self-contained Home Assistant Add-on with multi-architecture support (`aarch64`, `amd64`) and native **Home Assistant Ingress**.
 
 ### Installation
 
@@ -96,6 +96,20 @@ To build for production:
 ```bash
 npm run build
 ```
+
+### Tests
+
+```bash
+npm test             # type-check tests, then run unit + add-on server tests (Vitest)
+npm run test:watch   # Vitest in watch mode
+npm run test:e2e     # Playwright: multi-device sync against the real add-on server
+```
+
+- `tests/unit/` covers the sync conflict merge, `.ics` export, schedule helpers, and export filenames.
+- `tests/server/` starts `peptilog/server.mjs` on a free port with a temporary `/data` directory and checks the `/api/download` and `/api/state` endpoints.
+- `tests/e2e/` builds the app, serves it through the add-on server with empty state, and drives two browser contexts as separate devices. Install the browser once with `npx playwright install chromium`.
+
+GitHub Actions (`.github/workflows/ci.yml`) runs the add-on sync check, lint, `npm test`, the build, the Playwright suite, and an add-on Docker image build with a health-check smoke test on every push and pull request.
 
 ---
 
