@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DIST_ROOT = path.resolve(__dirname, 'dist');
+const DIST_ROOT = path.resolve(process.env.PEPTILOG_DIST_DIR || path.join(__dirname, 'dist'));
 const DATA_DIR = process.env.PEPTILOG_DATA_DIR || '/data';
 const STATE_FILE = path.join(DATA_DIR, 'peptilog-state.json');
 const OPTIONS_FILE = path.join(DATA_DIR, 'options.json');

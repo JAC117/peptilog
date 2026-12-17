@@ -97,6 +97,18 @@ To build for production:
 npm run build
 ```
 
+### Tests
+
+```bash
+npm test             # type-check tests, then run unit + add-on server tests (Vitest)
+npm run test:watch   # Vitest in watch mode
+npm run test:e2e     # Playwright: multi-device sync against the real add-on server
+```
+
+- `tests/unit/` covers the sync conflict merge, `.ics` export, schedule helpers, and export filenames.
+- `tests/server/` starts `peptilog/server.mjs` on a free port with a temporary `/data` directory and checks the `/api/download` and `/api/state` endpoints.
+- `tests/e2e/` builds the app, serves it through the add-on server with empty state, and drives two browser contexts as separate devices. Install the browser once with `npx playwright install chromium`.
+
 ---
 
 ## Disclaimer
