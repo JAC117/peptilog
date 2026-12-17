@@ -109,6 +109,8 @@ npm run test:e2e     # Playwright: multi-device sync against the real add-on ser
 - `tests/server/` starts `peptilog/server.mjs` on a free port with a temporary `/data` directory and checks the `/api/download` and `/api/state` endpoints.
 - `tests/e2e/` builds the app, serves it through the add-on server with empty state, and drives two browser contexts as separate devices. Install the browser once with `npx playwright install chromium`.
 
+GitHub Actions (`.github/workflows/ci.yml`) runs the add-on sync check, lint, `npm test`, the build, the Playwright suite, and an add-on Docker image build with a health-check smoke test on every push and pull request.
+
 ---
 
 ## Disclaimer

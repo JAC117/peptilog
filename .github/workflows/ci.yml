@@ -1,0 +1,104 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Matches the node:22-alpine builder stage in peptilog/Dockerfile
+  NODE_VERSION: 22
+
+jobs:
+  checks:
+    name: Sync check, lint, unit & server tests, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - run: npm ci
+
+      - name: Add-on copy matches root source
+        run: npm run addon:check
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Type-check tests, run unit + add-on server tests
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+  e2e:
+    name: End-to-end sync tests (Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - run: npm ci
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Run Playwright tests
+        run: npm run test:e2e
+
+      - name: Upload Playwright results
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-results
+          path: |
+            test-results/
+            playwright-report/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  addon-image:
+    name: Build Home Assistant add-on image (amd64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build add-on image
+        run: |
+          docker build \
+            --build-arg BUILD_FROM=ghcr.io/home-assistant/amd64-base:3.20 \
+            --tag pepilog-addon:ci \
+            peptilog
+
+      - name: Smoke-test the add-on server
+        run: |
+          docker run -d --name pepilog -p 8099:8099 -e PEPTILOG_ALLOW_DIRECT=1 \
+            --entrypoint node pepilog-addon:ci /app/server.mjs
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8099/api/health; then
+              echo
+              curl -fsS http://127.0.0.1:8099/ | grep -q '<div id="root">'
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs pepilog
+          exit 1
