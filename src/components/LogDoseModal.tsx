@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -47,8 +47,22 @@ function toDatetimeLocalValue(d: Date): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-export const LogDoseModal: React.FC<LogDoseModalProps> = ({
-  isOpen,
+type LogDoseFormProps = Omit<LogDoseModalProps, 'isOpen' | 'protocol'> & {
+  protocol: Protocol;
+};
+
+/**
+ * Mounts the form only while open so its draft state is initialized once per opening.
+ * Background sync updates to logs/disabled sites must not reset in-progress edits.
+ */
+export const LogDoseModal: React.FC<LogDoseModalProps> = ({ isOpen, protocol, ...rest }) => {
+  if (!isOpen || !protocol) return null;
+  return (
+    <LogDoseForm key={`${protocol.id}-${rest.slotIndex ?? 'adhoc'}`} protocol={protocol} {...rest} />
+  );
+};
+
+const LogDoseForm: React.FC<LogDoseFormProps> = ({
   onClose,
   protocol,
   slotIndex,
@@ -57,14 +71,21 @@ export const LogDoseModal: React.FC<LogDoseModalProps> = ({
   disabledSites,
   onConfirm,
 }) => {
-  const [siteId, setSiteId] = useState<InjectionZoneId>('abd-lu');
+  const [initialSite] = useState<InjectionZoneId>(
+    () => getRecommendedSite(logs, disabledSites, protocol.route)?.meta.id ?? 'abd-lu'
+  );
+  const [siteId, setSiteId] = useState<InjectionZoneId>(initialSite);
   const [sitePickerMode, setSitePickerMode] = useState<'list' | 'map'>('list');
-  const [mapViewSide, setMapViewSide] = useState<'front' | 'back'>('front');
-  const [timestampLocal, setTimestampLocal] = useState<string>('');
+  const [mapViewSide, setMapViewSide] = useState<'front' | 'back'>(
+    ZONE_MAP[initialSite]?.view === 'back' ? 'back' : 'front'
+  );
+  const [timestampLocal, setTimestampLocal] = useState<string>(() =>
+    toDatetimeLocalValue(new Date())
+  );
   const [notes, setNotes] = useState<string>('');
   const [useCustomDose, setUseCustomDose] = useState<boolean>(false);
-  const [customDoseAmount, setCustomDoseAmount] = useState<string>('');
-  const [customDoseUnit, setCustomDoseUnit] = useState<MassUnit>('mcg');
+  const [customDoseAmount, setCustomDoseAmount] = useState<string>(String(protocol.doseAmount));
+  const [customDoseUnit, setCustomDoseUnit] = useState<MassUnit>(protocol.doseUnit);
 
   const zoneStates = useMemo(
     () => computeZoneStates(logs, disabledSites),
@@ -72,24 +93,11 @@ export const LogDoseModal: React.FC<LogDoseModalProps> = ({
   );
 
   const recommended = useMemo(
-    () => (protocol ? getRecommendedSite(logs, disabledSites, protocol.route) : null),
+    () => getRecommendedSite(logs, disabledSites, protocol.route),
     [logs, disabledSites, protocol]
   );
 
-  useEffect(() => {
-    if (!isOpen || !protocol) return;
-    const initialSite = recommended?.meta.id ?? 'abd-lu';
-    setSiteId(initialSite);
-    setMapViewSide(ZONE_MAP[initialSite]?.view === 'back' ? 'back' : 'front');
-    setTimestampLocal(toDatetimeLocalValue(new Date()));
-    setNotes('');
-    setUseCustomDose(false);
-    setCustomDoseAmount(String(protocol.doseAmount));
-    setCustomDoseUnit(protocol.doseUnit);
-  }, [isOpen, protocol, recommended]);
-
   const effectiveCalc = useMemo(() => {
-    if (!protocol) return null;
     if (!useCustomDose) {
       return {
         valid: true,
@@ -118,8 +126,6 @@ export const LogDoseModal: React.FC<LogDoseModalProps> = ({
       exceedsSyringe: calc.exceedsSyringe,
     };
   }, [protocol, useCustomDose, customDoseAmount, customDoseUnit]);
-
-  if (!isOpen || !protocol || !effectiveCalc) return null;
 
   const selectedState = zoneStates[siteId];
 

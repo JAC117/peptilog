@@ -14,6 +14,9 @@ const MAX_BODY_BYTES = 10 * 1024 * 1024; // 10 MB
 
 const DOWNLOAD_TTL_MS = 60 * 1000;
 const MAX_PENDING_DOWNLOADS = 20;
+// Tokens allow a few GETs rather than one: Android WebView (HA Companion App) hands
+// attachment responses to the system DownloadManager, which re-requests the same URL.
+const MAX_DOWNLOAD_GETS = 3;
 const ALLOWED_EXPORT_MIME_TYPES = {
   'application/json': 'application/json; charset=utf-8',
   'text/csv': 'text/csv; charset=utf-8',
@@ -268,6 +271,7 @@ const server = http.createServer(async (req, res) => {
         mimeType: resolvedMime,
         buffer: Buffer.from(content, 'utf-8'),
         expiresAt: Date.now() + DOWNLOAD_TTL_MS,
+        remainingGets: MAX_DOWNLOAD_GETS,
       });
 
       sendJson(res, 200, { token, filename });
@@ -290,6 +294,13 @@ const server = http.createServer(async (req, res) => {
         pendingDownloads.delete(token);
         sendText(res, 404, 'Download link expired', req.method);
         return;
+      }
+
+      if (req.method === 'GET') {
+        entry.remainingGets -= 1;
+        if (entry.remainingGets <= 0) {
+          pendingDownloads.delete(token);
+        }
       }
 
       res.writeHead(200, {

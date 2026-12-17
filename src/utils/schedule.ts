@@ -69,6 +69,25 @@ export function formatScheduleLabel(protocol: Protocol): string {
   }
 }
 
+/**
+ * Spreads batch entries 1 second apart for deterministic ordering, shifting the start
+ * earlier when needed so every entry stays on the same local calendar day as baseTime.
+ */
+export function computeBatchTimestamps(baseTime: Date, count: number): string[] {
+  const spreadMs = Math.max(0, count - 1) * 1000;
+  const endOfDay = new Date(
+    baseTime.getFullYear(),
+    baseTime.getMonth(),
+    baseTime.getDate(),
+    23,
+    59,
+    59,
+    0
+  ).getTime();
+  const startMs = Math.min(baseTime.getTime(), endOfDay - spreadMs);
+  return Array.from({ length: count }, (_, idx) => new Date(startMs + idx * 1000).toISOString());
+}
+
 export interface ScheduledSlot {
   protocol: Protocol;
   slotIndex: number;
@@ -98,7 +117,14 @@ export function getScheduledSlotsForDate(
       slots.push({
         protocol,
         slotIndex: i,
-        slotLabel: count === 2 ? (i === 0 ? 'AM Dose' : 'PM Dose') : 'Daily Dose',
+        slotLabel:
+          count === 2
+            ? i === 0
+              ? 'AM Dose'
+              : 'PM Dose'
+            : protocol.frequencyType === 'daily'
+              ? 'Daily Dose'
+              : 'Scheduled Dose',
         logged: matched,
       });
     }

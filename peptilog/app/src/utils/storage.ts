@@ -257,6 +257,18 @@ export function downloadFile(content: string, filename: string, mimeType: string
   })();
 }
 
+/**
+ * Builds a filename-safe `-user-name` suffix (or '' when nothing usable remains).
+ */
+export function userFilenameSlug(userName?: string): string {
+  if (!userName) return '';
+  const cleaned = userName
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+  return cleaned ? `-${cleaned}` : '';
+}
+
 export function exportStateAsJson(state: AppState): void {
   const payload = {
     version: 2,
@@ -308,8 +320,7 @@ export function exportLogsAsCsv(logs: DoseLog[], userName?: string): void {
 
   const csv = [headers.join(','), ...rows.map((r) => r.map(escapeCsv).join(','))].join('\n');
   const dateStr = new Date().toISOString().slice(0, 10);
-  const slug = userName ? `-${userName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}` : '';
-  downloadFile(csv, `pepilog${slug}-logs-${dateStr}.csv`, 'text/csv;charset=utf-8;');
+  downloadFile(csv, `pepilog${userFilenameSlug(userName)}-logs-${dateStr}.csv`, 'text/csv;charset=utf-8;');
 }
 
 export type ImportedData =

@@ -15,7 +15,7 @@ A responsive, privacy-first web application and self-contained Home Assistant Ad
 
 ## Home Assistant Add-on Configuration Guide
 
-The `peptilog/` directory in this repository is a self-contained Home Assistant Add-on with multi-architecture support (`aarch64`, `amd64`, `armv7`) and native **Home Assistant Ingress**.
+The `peptilog/` directory in this repository is a self-contained Home Assistant Add-on with multi-architecture support (`aarch64`, `amd64`) and native **Home Assistant Ingress**.
 
 ### Installation
 
