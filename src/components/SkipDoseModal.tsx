@@ -49,7 +49,7 @@ function buildDeferPresets(now: Date): DeferPreset[] {
   }
   presets.push({
     id: 'tomorrow',
-    label: 'Tomorrow morning',
+    label: 'Tomorrow',
     at: new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 8, 0, 0),
   });
   return presets;

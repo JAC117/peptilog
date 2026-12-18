@@ -66,7 +66,7 @@ test('deferring to tomorrow moves the dose to the next day, where logging it cre
   await row.getByRole('button', { name: /Skip or defer/ }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('button', { name: /Defer dose/ }).click();
-  await dialog.getByRole('radio', { name: /Tomorrow morning/ }).check();
+  await dialog.getByRole('radio', { name: /^Tomorrow/ }).check();
   await andWaitForSave(page, () => dialog.getByRole('button', { name: 'Defer Dose' }).click());
 
   await expect(byKey).toHaveAttribute('data-slot-status', 'deferred-away');

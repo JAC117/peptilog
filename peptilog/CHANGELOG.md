@@ -2,7 +2,7 @@
 
 ## 1.3.0
 
-- Added **Skip** to each pending dose in **Today's Doses**. It opens a dialog to **defer** the dose (in 1 hour, in 3 hours, this evening, tomorrow morning, or a custom time up to 7 days ahead) or **skip** it with an optional reason (Feeling unwell, Traveling, Out of supply, Planned break, or a note).
+- Added **Skip** to each pending dose in **Today's Doses**. It opens a dialog to **defer** the dose (in 1 hour, in 3 hours, this evening, tomorrow, or a custom time up to 7 days ahead) or **skip** it with an optional reason (Feeling unwell, Traveling, Out of supply, Planned break, or a note).
 - Deferred doses show their new time; doses deferred to another day appear on that day's checklist ("from Yesterday") and, when logged, count toward the day they were originally scheduled.
 - Skipped doses are not deducted from the vial and are excluded from adherence and the streak, like rest days. Skips and deferrals can be undone from the checklist.
 - History calendar shows skipped doses (new **Skipped** legend) and lists skipped/deferred doses for the selected day; **Log Multiple** leaves skipped doses out and includes deferred ones; the `.ics` schedule export omits skipped doses and moves deferred ones.
