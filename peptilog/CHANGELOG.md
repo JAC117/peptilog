@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.3.0
+## 2.1.0
 
 - Added **Skip** to each pending dose in **Today's Doses**. It opens a dialog to **defer** the dose (in 1 hour, in 3 hours, this evening, tomorrow, or a custom time up to 7 days ahead) or **skip** it with an optional reason (Feeling unwell, Traveling, Out of supply, Planned break, or a note).
 - Deferred doses show their new time; doses deferred to another day appear on that day's checklist ("from Yesterday") and, when logged, count toward the day they were originally scheduled.
