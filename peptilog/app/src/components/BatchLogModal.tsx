@@ -7,11 +7,13 @@ import {
   Syringe,
   X,
 } from 'lucide-react';
-import type { DoseLog, InjectionZoneId, MassUnit, Protocol } from '../types';
+import type { DoseAdjustment, DoseLog, InjectionZoneId, MassUnit, Protocol } from '../types';
 import { calculateReconstitution, formatNumber } from '../utils/calculations';
 import {
   computeBatchTimestamps,
-  getScheduledSlotsForDate,
+  formatScheduledDayLabel,
+  getDailyChecklist,
+  isChecklistItemDue,
   toLocalDateKey,
 } from '../utils/schedule';
 import {
@@ -32,6 +34,8 @@ export interface BatchLogEntry {
   siteId: InjectionZoneId;
   timestamp: string;
   slotIndex?: number;
+  /** Scheduled date fulfilled by a dose deferred from an earlier day. */
+  scheduledDateKey?: string;
   notes?: string;
 }
 
@@ -40,6 +44,7 @@ interface BatchLogModalProps {
   onClose: () => void;
   protocols: Protocol[];
   logs: DoseLog[];
+  doseAdjustments: DoseAdjustment[];
   disabledSites: InjectionZoneId[];
   onConfirmBatch: (entries: BatchLogEntry[]) => void;
 }
@@ -48,6 +53,7 @@ interface DraftRow {
   rowKey: string;
   protocol: Protocol;
   slotIndex?: number;
+  scheduledDateKey?: string;
   slotLabel: string;
   selected: boolean;
   doseAmount: string;
@@ -85,22 +91,28 @@ function assignDistinctSites(
 function buildInitialRows(
   protocols: Protocol[],
   logs: DoseLog[],
+  doseAdjustments: DoseAdjustment[],
   disabledSites: InjectionZoneId[],
   now: Date
 ): DraftRow[] {
   const todayKey = toLocalDateKey(now);
-  const todaySlots = getScheduledSlotsForDate(protocols, logs, todayKey);
-  const pendingSlots = todaySlots.filter((s) => !s.logged);
+  // Due today: pending or deferred-to-today slots, including doses deferred from earlier days
+  const pendingSlots = getDailyChecklist(protocols, logs, doseAdjustments, todayKey).filter(
+    isChecklistItemDue
+  );
 
   const activeProtocols = protocols.filter((p) => p.active);
   const includedProtocolIds = new Set(pendingSlots.map((s) => s.protocol.id));
 
   const initialDrafts: DraftRow[] = [
     ...pendingSlots.map((slot) => ({
-      rowKey: `${slot.protocol.id}-slot-${slot.slotIndex}`,
+      rowKey: `${slot.protocol.id}-${slot.scheduledDateKey}-slot-${slot.slotIndex}`,
       protocol: slot.protocol,
       slotIndex: slot.slotIndex,
-      slotLabel: slot.slotLabel,
+      scheduledDateKey: slot.carriedOver ? slot.scheduledDateKey : undefined,
+      slotLabel: slot.carriedOver
+        ? `${slot.slotLabel} · from ${formatScheduledDayLabel(slot.scheduledDateKey, todayKey)}`
+        : slot.slotLabel,
       selected: true,
       doseAmount: String(slot.protocol.doseAmount),
       doseUnit: slot.protocol.doseUnit,
@@ -136,12 +148,13 @@ const BatchLogForm: React.FC<Omit<BatchLogModalProps, 'isOpen'>> = ({
   onClose,
   protocols,
   logs,
+  doseAdjustments,
   disabledSites,
   onConfirmBatch,
 }) => {
   const [openedAt] = useState(() => new Date());
   const [rows, setRows] = useState<DraftRow[]>(() =>
-    buildInitialRows(protocols, logs, disabledSites, openedAt)
+    buildInitialRows(protocols, logs, doseAdjustments, disabledSites, openedAt)
   );
   const [openMapRowKey, setOpenMapRowKey] = useState<string | null>(null);
   const [mapViewSide, setMapViewSide] = useState<'front' | 'back'>('front');
@@ -236,6 +249,7 @@ const BatchLogForm: React.FC<Omit<BatchLogModalProps, 'isOpen'>> = ({
       siteId: r.siteId,
       timestamp: timestamps[idx],
       slotIndex: r.slotIndex,
+      scheduledDateKey: r.scheduledDateKey,
       notes: noteText,
     }));
 

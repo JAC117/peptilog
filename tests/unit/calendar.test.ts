@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { exportLogsAsIcs, exportScheduleAsIcs, foldIcsLine } from '../../src/utils/calendar';
-import { makeLog, makeProtocol } from '../fixtures/factories';
+import { localIso, makeAdjustment, makeLog, makeProtocol } from '../fixtures/factories';
 
 const { downloadFile } = vi.hoisted(() => ({ downloadFile: vi.fn() }));
 vi.mock('../../src/utils/storage', async (importOriginal) => ({
@@ -112,3 +112,35 @@ describe('.ics exports', () => {
     expect(unfold(lastDownload().content)).toContain('Notes: a\\,b\\;c\\nd');
   });
 });
+
+describe('.ics schedule export with skipped and deferred doses', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 11, 16, 6, 0, 0));
+    downloadFile.mockReset();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('omits skipped doses and moves deferred doses to their new time, keeping the UID', () => {
+    const protocol = makeProtocol({ id: 'p1', frequencyType: 'twice_daily' });
+    const count = exportScheduleAsIcs([protocol], undefined, 1, [
+      makeAdjustment({ dateKey: '2026-12-16', slotIndex: 0, kind: 'skipped' }),
+      makeAdjustment({
+        dateKey: '2026-12-16',
+        slotIndex: 1,
+        kind: 'deferred',
+        deferredUntil: localIso('2026-12-16', 22, 30),
+      }),
+    ]);
+    const ics = unfold(downloadFile.mock.calls.at(-1)![0] as string);
+
+    expect(count).toBe(1);
+    expect(ics).not.toContain('pepilog-sched-p1-2026-12-16-0@');
+    expect(ics).toContain('UID:pepilog-sched-p1-2026-12-16-1@pepilog.local');
+    expect(ics).toContain('DTSTART:20261216T223000');
+    expect(ics).toContain('Deferred from: 2026-12-16');
+  });
+});
+

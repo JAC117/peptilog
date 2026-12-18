@@ -1,8 +1,49 @@
-import type { AppState, DoseLog, InjectionZoneId, Protocol, UserProfile } from '../types';
+import type {
+  AppState,
+  DoseAdjustment,
+  DoseLog,
+  InjectionZoneId,
+  Protocol,
+  UserProfile,
+} from '../types';
+import { doseAdjustmentId } from './schedule';
 import { createSeedData } from './seedData';
 import { normalizeZoneId, ZONE_MAP } from './sites';
 
 const STORAGE_KEY = 'peptilog_state_v1';
+
+const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function normalizeDoseAdjustments(raw: unknown): DoseAdjustment[] {
+  if (!Array.isArray(raw)) return [];
+  const byId = new Map<string, DoseAdjustment>();
+  for (const item of raw as Array<Partial<DoseAdjustment> | null>) {
+    if (!item || typeof item !== 'object') continue;
+    const { protocolId, dateKey, slotIndex, kind } = item;
+    if (typeof protocolId !== 'string' || !protocolId) continue;
+    if (typeof dateKey !== 'string' || !DATE_KEY_RE.test(dateKey)) continue;
+    if (typeof slotIndex !== 'number' || !Number.isInteger(slotIndex) || slotIndex < 0) continue;
+    if (kind !== 'skipped' && kind !== 'deferred') continue;
+    if (
+      kind === 'deferred' &&
+      (typeof item.deferredUntil !== 'string' || Number.isNaN(Date.parse(item.deferredUntil)))
+    ) {
+      continue;
+    }
+    const id = doseAdjustmentId(protocolId, dateKey, slotIndex);
+    byId.set(id, {
+      id,
+      protocolId,
+      dateKey,
+      slotIndex,
+      kind,
+      ...(kind === 'deferred' ? { deferredUntil: item.deferredUntil } : {}),
+      ...(typeof item.reason === 'string' && item.reason.trim() ? { reason: item.reason.trim() } : {}),
+      createdAt: typeof item.createdAt === 'string' ? item.createdAt : new Date(0).toISOString(),
+    });
+  }
+  return Array.from(byId.values());
+}
 
 function normalizeUser(raw: Partial<UserProfile>, fallbackIndex = 0): UserProfile {
   const logs = Array.isArray(raw.logs)
@@ -19,6 +60,7 @@ function normalizeUser(raw: Partial<UserProfile>, fallbackIndex = 0): UserProfil
     logs,
     disabledSites,
     inventory: Array.isArray(raw.inventory) ? raw.inventory : [],
+    doseAdjustments: normalizeDoseAdjustments(raw.doseAdjustments),
     isSampleData: Boolean(raw.isSampleData),
   };
 }

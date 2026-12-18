@@ -1,0 +1,178 @@
+import { describe, expect, it } from 'vitest';
+import {
+  computeAdherenceStreak,
+  doseAdjustmentId,
+  getDailyChecklist,
+  getLogScheduleDateKey,
+  getScheduledSlotsForDate,
+  getSlotStatus,
+  isChecklistItemDue,
+} from '../../src/utils/schedule';
+import { localIso, makeAdjustment, makeLog, makeProtocol } from '../fixtures/factories';
+
+const TODAY = '2026-12-16';
+const TOMORROW = '2026-12-17';
+const daily = makeProtocol({ id: 'p1', frequencyType: 'daily', startDate: '2026-11-01' });
+const twiceDaily = makeProtocol({ id: 'p2', frequencyType: 'twice_daily', startDate: '2026-11-01' });
+
+describe('doseAdjustmentId', () => {
+  it('is deterministic per protocol, date and slot', () => {
+    expect(doseAdjustmentId('p1', TODAY, 1)).toBe('p1|2026-12-16|1');
+  });
+});
+
+describe('getLogScheduleDateKey', () => {
+  it('uses the local date taken, unless the log fulfils an earlier scheduled date', () => {
+    expect(getLogScheduleDateKey(makeLog('a', { timestamp: localIso(TODAY, 9) }))).toBe(TODAY);
+    expect(
+      getLogScheduleDateKey(
+        makeLog('b', { timestamp: localIso(TOMORROW, 9), scheduledDateKey: TODAY })
+      )
+    ).toBe(TODAY);
+  });
+});
+
+describe('slot status', () => {
+  it('attaches the adjustment for the matching slot only', () => {
+    const skip = makeAdjustment({ protocolId: 'p2', dateKey: TODAY, slotIndex: 1, kind: 'skipped' });
+    const slots = getScheduledSlotsForDate([twiceDaily], [], TODAY, [skip]);
+    expect(slots.map(getSlotStatus)).toEqual(['pending', 'skipped']);
+  });
+
+  it('treats a logged dose as logged even if it had been deferred', () => {
+    const defer = makeAdjustment({ dateKey: TODAY, kind: 'deferred', deferredUntil: localIso(TODAY, 15) });
+    const log = makeLog('l1', { protocolId: 'p1', timestamp: localIso(TODAY, 15), slotIndex: 0 });
+    expect(getSlotStatus(getScheduledSlotsForDate([daily], [log], TODAY, [defer])[0])).toBe('logged');
+  });
+
+  it('counts a deferred dose logged the next day toward its original date, not the next day', () => {
+    const log = makeLog('l1', {
+      protocolId: 'p1',
+      slotIndex: 0,
+      timestamp: localIso(TOMORROW, 9),
+      scheduledDateKey: TODAY,
+    });
+    expect(getScheduledSlotsForDate([daily], [log], TODAY)[0].logged?.id).toBe('l1');
+    expect(getScheduledSlotsForDate([daily], [log], TOMORROW)[0].logged).toBeUndefined();
+  });
+});
+
+describe('getDailyChecklist', () => {
+  it('keeps a dose deferred to later today due on today', () => {
+    const defer = makeAdjustment({ dateKey: TODAY, kind: 'deferred', deferredUntil: localIso(TODAY, 15) });
+    const [item] = getDailyChecklist([daily], [], [defer], TODAY);
+    expect(item).toMatchObject({ status: 'deferred', deferredAway: false, carriedOver: false });
+    expect(isChecklistItemDue(item)).toBe(true);
+  });
+
+  it('moves a dose deferred to tomorrow onto tomorrow, flagged on both days', () => {
+    const defer = makeAdjustment({ dateKey: TODAY, kind: 'deferred', deferredUntil: localIso(TOMORROW, 8) });
+
+    const today = getDailyChecklist([daily], [], [defer], TODAY);
+    expect(today).toHaveLength(1);
+    expect(today[0]).toMatchObject({ status: 'deferred', deferredAway: true });
+    expect(isChecklistItemDue(today[0])).toBe(false);
+
+    const tomorrow = getDailyChecklist([daily], [], [defer], TOMORROW);
+    expect(tomorrow).toHaveLength(2);
+    expect(tomorrow[0]).toMatchObject({
+      carriedOver: true,
+      scheduledDateKey: TODAY,
+      status: 'deferred',
+    });
+    expect(tomorrow[1]).toMatchObject({ carriedOver: false, scheduledDateKey: TOMORROW, status: 'pending' });
+    expect(tomorrow.filter(isChecklistItemDue)).toHaveLength(2);
+  });
+
+  it('shows a carried-over dose as logged once it is taken', () => {
+    const defer = makeAdjustment({ dateKey: TODAY, kind: 'deferred', deferredUntil: localIso(TOMORROW, 8) });
+    const log = makeLog('l1', {
+      protocolId: 'p1',
+      slotIndex: 0,
+      timestamp: localIso(TOMORROW, 9),
+      scheduledDateKey: TODAY,
+    });
+    const tomorrow = getDailyChecklist([daily], [log], [defer], TOMORROW);
+    expect(tomorrow.map((i) => [i.scheduledDateKey, i.status])).toEqual([
+      [TODAY, 'logged'],
+      [TOMORROW, 'pending'],
+    ]);
+  });
+
+  it('keeps a deferred dose that was then skipped visible (as skipped) on the day it moved to', () => {
+    const skip = makeAdjustment({
+      dateKey: TODAY,
+      kind: 'skipped',
+      deferredUntil: localIso(TOMORROW, 8),
+      reason: 'Traveling',
+    });
+    const tomorrow = getDailyChecklist([daily], [], [skip], TOMORROW);
+    expect(tomorrow[0]).toMatchObject({ carriedOver: true, status: 'skipped' });
+    expect(isChecklistItemDue(tomorrow[0])).toBe(false);
+  });
+
+  it('drops carried-over doses for deleted or paused protocols', () => {
+    const defer = makeAdjustment({ dateKey: TODAY, kind: 'deferred', deferredUntil: localIso(TOMORROW, 8) });
+    expect(getDailyChecklist([], [], [defer], TOMORROW)).toEqual([]);
+    expect(getDailyChecklist([{ ...daily, active: false }], [], [defer], TOMORROW)).toEqual([]);
+  });
+});
+
+describe('computeAdherenceStreak with skipped and deferred doses', () => {
+  const now = new Date(2026, 11, 16, 12, 0, 0);
+  const start = makeProtocol({ id: 'p1', frequencyType: 'daily', startDate: '2026-12-13' });
+  const logOn = (dateKey: string) =>
+    makeLog(`log-${dateKey}`, { protocolId: 'p1', slotIndex: 0, timestamp: localIso(dateKey, 9) });
+
+  it('does not count skipped doses against the 30-day rate or break the streak', () => {
+    const logs = [logOn('2026-12-13'), logOn('2026-12-15')];
+    const skip = makeAdjustment({ dateKey: '2026-12-14', kind: 'skipped' });
+
+    expect(computeAdherenceStreak([start], logs, now, [skip])).toEqual({
+      streakDays: 2,
+      adherence30d: 100,
+    });
+    // Without the skip, the 14th is a missed dose
+    expect(computeAdherenceStreak([start], logs, now)).toEqual({ streakDays: 1, adherence30d: 67 });
+  });
+
+  it('counts a deferred dose that was never logged as missed', () => {
+    const logs = [logOn('2026-12-13'), logOn('2026-12-15')];
+    const defer = makeAdjustment({
+      dateKey: '2026-12-14',
+      kind: 'deferred',
+      deferredUntil: localIso('2026-12-15', 8),
+    });
+    expect(computeAdherenceStreak([start], logs, now, [defer])).toEqual({
+      streakDays: 1,
+      adherence30d: 67,
+    });
+  });
+
+  it('does not penalise a deferred dose that is still waiting to be taken', () => {
+    const logs = [logOn('2026-12-13'), logOn('2026-12-14')];
+    const defer = makeAdjustment({
+      dateKey: '2026-12-15',
+      kind: 'deferred',
+      deferredUntil: localIso('2026-12-16', 18),
+    });
+    expect(computeAdherenceStreak([start], logs, now, [defer])).toEqual({
+      streakDays: 2,
+      adherence30d: 100,
+    });
+  });
+
+  it('credits a deferred dose logged on a later day to its original day', () => {
+    const logs = [
+      logOn('2026-12-13'),
+      makeLog('late', {
+        protocolId: 'p1',
+        slotIndex: 0,
+        timestamp: localIso('2026-12-15', 8),
+        scheduledDateKey: '2026-12-14',
+      }),
+      logOn('2026-12-15'),
+    ];
+    expect(computeAdherenceStreak([start], logs, now)).toEqual({ streakDays: 3, adherence30d: 100 });
+  });
+});

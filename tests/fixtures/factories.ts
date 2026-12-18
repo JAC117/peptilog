@@ -1,4 +1,10 @@
-import type { DoseLog, InventoryItem, Protocol, UserProfile } from '../../src/types';
+import type {
+  DoseAdjustment,
+  DoseLog,
+  InventoryItem,
+  Protocol,
+  UserProfile,
+} from '../../src/types';
 
 export function makeProtocol(overrides: Partial<Protocol> = {}): Protocol {
   return {
@@ -61,7 +67,28 @@ export function makeUser(overrides: Partial<UserProfile> = {}): UserProfile {
     logs: [makeLog('l0')],
     disabledSites: ['glute-l'],
     inventory: [makeInventoryItem()],
+    doseAdjustments: [],
     isSampleData: false,
     ...overrides,
   };
+}
+
+export function makeAdjustment(
+  overrides: Partial<DoseAdjustment> & Pick<DoseAdjustment, 'dateKey' | 'kind'>
+): DoseAdjustment {
+  const protocolId = overrides.protocolId ?? 'p1';
+  const slotIndex = overrides.slotIndex ?? 0;
+  return {
+    id: `${protocolId}|${overrides.dateKey}|${slotIndex}`,
+    protocolId,
+    slotIndex,
+    createdAt: '2026-12-16T00:00:00.000Z',
+    ...overrides,
+  };
+}
+
+/** Local-time ISO string for a YYYY-MM-DD date at the given hour. */
+export function localIso(dateKey: string, hour: number, minute = 0): string {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  return new Date(y, m - 1, d, hour, minute, 0).toISOString();
 }

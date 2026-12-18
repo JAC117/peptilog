@@ -1,6 +1,11 @@
-import type { DoseLog, Protocol } from '../types';
+import type { DoseAdjustment, DoseLog, Protocol } from '../types';
 import { formatNumber } from './calculations';
-import { formatScheduleLabel, getScheduledDoseCount, toLocalDateKey } from './schedule';
+import {
+  doseAdjustmentId,
+  formatScheduleLabel,
+  getScheduledDoseCount,
+  toLocalDateKey,
+} from './schedule';
 import { ZONE_MAP } from './sites';
 import { downloadFile, userFilenameSlug } from './storage';
 
@@ -70,13 +75,17 @@ function buildCalendarDocument(calendarName: string, events: string[][]): string
 
 /**
  * Exports upcoming scheduled doses for all active protocols as an RFC 5545 .ics calendar file.
+ * Skipped doses are omitted and deferred doses are moved to their deferred time; event UIDs
+ * stay tied to the original slot so re-importing updates rather than duplicates events.
  */
 export function exportScheduleAsIcs(
   protocols: Protocol[],
   userName?: string,
-  daysAhead = 60
+  daysAhead = 60,
+  doseAdjustments: DoseAdjustment[] = []
 ): number {
   const activeProtocols = protocols.filter((p) => p.active);
+  const adjustmentsById = new Map(doseAdjustments.map((a) => [a.id, a]));
   const now = new Date();
   const dtStamp = formatIcsUtc(now);
   const events: string[][] = [];
@@ -90,8 +99,18 @@ export function exportScheduleAsIcs(
       if (count <= 0) continue;
 
       for (let slot = 0; slot < count; slot++) {
+        const adjustment = adjustmentsById.get(doseAdjustmentId(proto.id, dateKey, slot));
+        if (adjustment?.kind === 'skipped') continue;
+
         const hour = count === 2 ? (slot === 0 ? 8 : 20) : 8;
-        const start = new Date(day.getFullYear(), day.getMonth(), day.getDate(), hour, 0, 0);
+        const deferredTo =
+          adjustment?.kind === 'deferred' && adjustment.deferredUntil
+            ? new Date(adjustment.deferredUntil)
+            : null;
+        const start =
+          deferredTo && !Number.isNaN(deferredTo.getTime())
+            ? deferredTo
+            : new Date(day.getFullYear(), day.getMonth(), day.getDate(), hour, 0, 0);
         const end = new Date(start.getTime() + 15 * 60 * 1000);
 
         const summary = `PepiLog: ${proto.name} (${proto.doseAmount} ${proto.doseUnit} · ${formatNumber(proto.syringeUnits, 1)} IU)`;
@@ -102,6 +121,7 @@ export function exportScheduleAsIcs(
           `Draw: ${formatNumber(proto.syringeUnits, 1)} IU (${formatNumber(proto.volumeMl, 3)} mL)`,
           `Route: ${proto.route}`,
           `Schedule: ${formatScheduleLabel(proto)}`,
+          ...(deferredTo ? [`Deferred from: ${dateKey}`] : []),
         ];
         if (proto.notes) descParts.push(`Notes: ${proto.notes}`);
 

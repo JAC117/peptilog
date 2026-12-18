@@ -11,7 +11,7 @@ import type { InjectionZoneId, InventoryItem, Protocol, UserProfile } from '../t
  * - changed locally, unchanged remotely → take the local version
  * - changed on both sides → merge field by field; counters such as a vial's remainingMg
  *   or an inventory quantity combine both sides' deltas
- * - added on either side → keep it
+ * - added on either side → keep it (skip/defer entries are keyed per dose slot)
  * - deleted locally → drop it; deleted remotely but edited locally → keep the local edit
  */
 
@@ -145,6 +145,15 @@ function mergeUser(b: UserProfile, l: UserProfile, r: UserProfile): UserProfile 
     logs: mergeEntityList(b.logs, l.logs, r.logs, (bb, ll, rr) => mergeFields(bb, ll, rr), 'prepend'),
     inventory: mergeEntityList(b.inventory, l.inventory, r.inventory, mergeInventoryItem, 'append'),
     disabledSites: mergeSiteSet(b.disabledSites, l.disabledSites, r.disabledSites),
+    // Ids are deterministic per dose slot, so a skip/defer of the same slot on both devices
+    // merges field by field instead of duplicating. Older data may predate this field.
+    doseAdjustments: mergeEntityList(
+      b.doseAdjustments ?? [],
+      l.doseAdjustments ?? [],
+      r.doseAdjustments ?? [],
+      (bb, ll, rr) => mergeFields(bb, ll, rr),
+      'append'
+    ),
   };
 }
 

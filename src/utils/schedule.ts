@@ -1,4 +1,4 @@
-import type { DoseLog, Protocol } from '../types';
+import type { DoseAdjustment, DoseLog, Protocol } from '../types';
 import { toMg } from './calculations';
 
 export function toLocalDateKey(date: Date): string {
@@ -88,19 +88,53 @@ export function computeBatchTimestamps(baseTime: Date, count: number): string[] 
   return Array.from({ length: count }, (_, idx) => new Date(startMs + idx * 1000).toISOString());
 }
 
+export function doseAdjustmentId(protocolId: string, dateKey: string, slotIndex: number): string {
+  return `${protocolId}|${dateKey}|${slotIndex}`;
+}
+
+/**
+ * The scheduled date a log counts toward: the date it fulfils when it was a deferred dose
+ * taken on a later day, otherwise the local date it was taken.
+ */
+export function getLogScheduleDateKey(log: DoseLog): string {
+  return log.scheduledDateKey ?? toLocalDateKey(new Date(log.timestamp));
+}
+
+export type SlotStatus = 'logged' | 'skipped' | 'deferred' | 'pending';
+
 export interface ScheduledSlot {
   protocol: Protocol;
   slotIndex: number;
   slotLabel: string;
+  /** The date this slot is scheduled on (YYYY-MM-DD). */
+  scheduledDateKey: string;
   logged?: DoseLog;
+  adjustment?: DoseAdjustment;
+}
+
+export function getSlotStatus(slot: ScheduledSlot): SlotStatus {
+  if (slot.logged) return 'logged';
+  if (slot.adjustment?.kind === 'skipped') return 'skipped';
+  if (slot.adjustment?.kind === 'deferred') return 'deferred';
+  return 'pending';
+}
+
+function deferredToDateKey(adjustment: DoseAdjustment | undefined): string | null {
+  if (!adjustment?.deferredUntil) return null;
+  const d = new Date(adjustment.deferredUntil);
+  return Number.isNaN(d.getTime()) ? null : toLocalDateKey(d);
 }
 
 export function getScheduledSlotsForDate(
   protocols: Protocol[],
   logs: DoseLog[],
-  dateKey: string
+  dateKey: string,
+  adjustments: DoseAdjustment[] = []
 ): ScheduledSlot[] {
-  const dayLogs = logs.filter((l) => toLocalDateKey(new Date(l.timestamp)) === dateKey);
+  const dayLogs = logs.filter((l) => getLogScheduleDateKey(l) === dateKey);
+  const dayAdjustments = new Map(
+    adjustments.filter((a) => a.dateKey === dateKey).map((a) => [a.id, a])
+  );
   const slots: ScheduledSlot[] = [];
 
   for (const protocol of protocols) {
@@ -125,12 +159,68 @@ export function getScheduledSlotsForDate(
             : protocol.frequencyType === 'daily'
               ? 'Daily Dose'
               : 'Scheduled Dose',
+        scheduledDateKey: dateKey,
         logged: matched,
+        adjustment: dayAdjustments.get(doseAdjustmentId(protocol.id, dateKey, i)),
       });
     }
   }
 
   return slots;
+}
+
+export interface ChecklistItem extends ScheduledSlot {
+  status: SlotStatus;
+  /** Scheduled on an earlier day and deferred to this one. */
+  carriedOver: boolean;
+  /** Scheduled on this day but deferred to a later day, so no longer due on it. */
+  deferredAway: boolean;
+}
+
+/**
+ * The checklist for one day: that day's scheduled slots plus doses deferred to it from
+ * earlier days (shown first). Doses deferred to a later day stay listed but are flagged
+ * `deferredAway`.
+ */
+export function getDailyChecklist(
+  protocols: Protocol[],
+  logs: DoseLog[],
+  adjustments: DoseAdjustment[],
+  dateKey: string
+): ChecklistItem[] {
+  const own: ChecklistItem[] = getScheduledSlotsForDate(protocols, logs, dateKey, adjustments).map(
+    (slot) => {
+      const status = getSlotStatus(slot);
+      const toKey = deferredToDateKey(slot.adjustment);
+      return {
+        ...slot,
+        status,
+        carriedOver: false,
+        deferredAway: status === 'deferred' && toKey !== null && toKey > dateKey,
+      };
+    }
+  );
+
+  const carried: ChecklistItem[] = [];
+  for (const adj of adjustments) {
+    // Skipping a deferred dose keeps deferredUntil, so it stays visible on the day it moved to
+    if (adj.dateKey >= dateKey || deferredToDateKey(adj) !== dateKey) continue;
+    const protocol = protocols.find((p) => p.id === adj.protocolId);
+    if (!protocol) continue;
+    const slot = getScheduledSlotsForDate([protocol], logs, adj.dateKey, adjustments).find(
+      (s) => s.slotIndex === adj.slotIndex
+    );
+    if (!slot) continue;
+    carried.push({ ...slot, status: getSlotStatus(slot), carriedOver: true, deferredAway: false });
+  }
+  carried.sort((a, b) => a.scheduledDateKey.localeCompare(b.scheduledDateKey));
+
+  return [...carried, ...own];
+}
+
+/** Whether a checklist item still needs to be logged on its checklist day. */
+export function isChecklistItemDue(item: ChecklistItem): boolean {
+  return (item.status === 'pending' || item.status === 'deferred') && !item.deferredAway;
 }
 
 export function getVialStatus(protocol: Protocol, todayKey: string = toLocalDateKey(new Date())) {
@@ -155,20 +245,36 @@ export function getVialStatus(protocol: Protocol, todayKey: string = toLocalDate
   };
 }
 
+/**
+ * Adherence ignores intentionally skipped doses (like rest days) and deferred doses that
+ * are still waiting to be taken; a deferred dose that was never logged counts as missed.
+ */
 export function computeAdherenceStreak(
   protocols: Protocol[],
   logs: DoseLog[],
-  today: Date = new Date()
+  today: Date = new Date(),
+  adjustments: DoseAdjustment[] = []
 ): { streakDays: number; adherence30d: number } {
   const activeProtocols = protocols.filter((p) => p.active);
   if (activeProtocols.length === 0) {
     return { streakDays: 0, adherence30d: 0 };
   }
 
+  const todayKey = toLocalDateKey(today);
+  const countedSlots = (key: string) =>
+    getScheduledSlotsForDate(activeProtocols, logs, key, adjustments).filter((slot) => {
+      const status = getSlotStatus(slot);
+      if (status === 'skipped') return false;
+      if (status === 'deferred') {
+        const toKey = deferredToDateKey(slot.adjustment);
+        if (toKey !== null && toKey >= todayKey) return false; // still waiting
+      }
+      return true;
+    });
+
   // Calculate streak backwards from yesterday (or today if today is already 100% done)
   let streakDays = 0;
-  const todayKey = toLocalDateKey(today);
-  const todaySlots = getScheduledSlotsForDate(activeProtocols, logs, todayKey);
+  const todaySlots = countedSlots(todayKey);
   const todayComplete =
     todaySlots.length > 0 && todaySlots.every((s) => Boolean(s.logged));
 
@@ -176,10 +282,9 @@ export function computeAdherenceStreak(
   for (let offset = startOffset; offset < 60; offset++) {
     const d = new Date(today);
     d.setDate(d.getDate() - offset);
-    const key = toLocalDateKey(d);
-    const slots = getScheduledSlotsForDate(activeProtocols, logs, key);
+    const slots = countedSlots(toLocalDateKey(d));
     if (slots.length === 0) {
-      // Rest day doesn't break streak if we have logs before it
+      // Rest days and fully skipped days don't break the streak
       continue;
     }
     const allDone = slots.every((s) => Boolean(s.logged));
@@ -196,8 +301,7 @@ export function computeAdherenceStreak(
   for (let offset = 1; offset <= 30; offset++) {
     const d = new Date(today);
     d.setDate(d.getDate() - offset);
-    const key = toLocalDateKey(d);
-    const slots = getScheduledSlotsForDate(activeProtocols, logs, key);
+    const slots = countedSlots(toLocalDateKey(d));
     totalScheduled += slots.length;
     totalCompleted += slots.filter((s) => Boolean(s.logged)).length;
   }
@@ -210,4 +314,29 @@ export function computeAdherenceStreak(
     totalScheduled > 0 ? Math.round((totalCompleted / totalScheduled) * 100) : 100;
 
   return { streakDays, adherence30d };
+}
+
+/**
+ * Formats a time relative to `now`'s day: "Today 3:45 PM", "Tomorrow 8:00 AM", or "Sat, Dec 20 8:00 AM".
+ */
+export function formatRelativeDayTime(date: Date, now: Date = new Date()): string {
+  const time = date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const dayDiff = daysBetweenDateKeys(toLocalDateKey(now), toLocalDateKey(date));
+  if (dayDiff === 0) return `Today ${time}`;
+  if (dayDiff === 1) return `Tomorrow ${time}`;
+  if (dayDiff === -1) return `Yesterday ${time}`;
+  const day = date.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+  return `${day} ${time}`;
+}
+
+/** Short label for a scheduled date relative to today, e.g. "Yesterday" or "Mon, Dec 15". */
+export function formatScheduledDayLabel(dateKey: string, todayKey: string): string {
+  const diff = daysBetweenDateKeys(dateKey, todayKey);
+  if (diff === 0) return 'Today';
+  if (diff === 1) return 'Yesterday';
+  return parseLocalDateKey(dateKey).toLocaleDateString([], {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+  });
 }

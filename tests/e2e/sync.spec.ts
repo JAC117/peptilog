@@ -1,37 +1,10 @@
-import { expect, test, type Browser, type Page, type Response } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
+import { isStateCall, openDevice, serverState, type ServerState } from './helpers';
 
 /**
  * Multi-device sync against the real Home Assistant add-on server. Each browser context
  * plays a separate device sharing the add-on's /data state.
  */
-
-interface ServerState {
-  users: Array<{ id: string; name: string; logs: Array<{ id: string; notes?: string }> }>;
-  revision: number;
-}
-
-const isStateCall = (method: string, status?: number) => (r: Response) =>
-  new URL(r.url()).pathname.endsWith('/api/state') &&
-  r.request().method() === method &&
-  (status === undefined || r.status() === status);
-
-async function openDevice(browser: Browser): Promise<Page> {
-  const page = await (await browser.newContext()).newPage();
-  // First device seeds the server (PUT); later ones hydrate from it (GET 200)
-  const hydrated = page.waitForResponse(
-    (r) => isStateCall('GET', 200)(r) || isStateCall('PUT', 200)(r)
-  );
-  await page.goto('./');
-  await hydrated;
-  await expect(page.getByText('Synced to Home Assistant (/data)')).toBeVisible();
-  return page;
-}
-
-async function serverState(page: Page): Promise<ServerState> {
-  const res = await page.request.get('./api/state');
-  expect(res.ok()).toBe(true);
-  return (await res.json()) as ServerState;
-}
 
 const logsWithNote = (state: ServerState, note: string) =>
   state.users.flatMap((u) => u.logs).filter((l) => l.notes === note).length;

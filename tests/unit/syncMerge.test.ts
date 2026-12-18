@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { mergeUsersThreeWay } from '../../src/utils/syncMerge';
-import { makeInventoryItem, makeLog, makeProtocol, makeUser } from '../fixtures/factories';
+import {
+  makeAdjustment,
+  makeInventoryItem,
+  makeLog,
+  makeProtocol,
+  makeUser,
+} from '../fixtures/factories';
 
 const logIds = (users: ReturnType<typeof mergeUsersThreeWay>, idx = 0) =>
   users[idx].logs.map((l) => l.id);
@@ -154,5 +160,60 @@ describe('mergeUsersThreeWay', () => {
     const merged = mergeUsersThreeWay([makeUser(), makeUser({ id: 'u2' })], [makeUser()], remote);
     // u1 deleted remotely (untouched locally), u2 deleted locally -> nothing left
     expect(merged).toEqual(remote);
+  });
+
+  it('keeps skips and deferrals made on different devices', () => {
+    const skip = makeAdjustment({ dateKey: '2026-12-16', slotIndex: 0, kind: 'skipped' });
+    const defer = makeAdjustment({
+      dateKey: '2026-12-16',
+      slotIndex: 1,
+      kind: 'deferred',
+      deferredUntil: '2026-12-16T20:00:00.000Z',
+    });
+    const merged = mergeUsersThreeWay(
+      [makeUser()],
+      [makeUser({ doseAdjustments: [skip] })],
+      [makeUser({ doseAdjustments: [defer] })]
+    );
+    expect(merged[0].doseAdjustments.map((a) => a.id).sort()).toEqual([defer.id, skip.id].sort());
+  });
+
+  it('merges a skip and a deferral of the same dose into one entry, preferring this device', () => {
+    const local = makeAdjustment({ dateKey: '2026-12-16', kind: 'skipped', reason: 'Traveling' });
+    const remote = makeAdjustment({
+      dateKey: '2026-12-16',
+      kind: 'deferred',
+      deferredUntil: '2026-12-16T20:00:00.000Z',
+    });
+    const merged = mergeUsersThreeWay(
+      [makeUser()],
+      [makeUser({ doseAdjustments: [local] })],
+      [makeUser({ doseAdjustments: [remote] })]
+    );
+    expect(merged[0].doseAdjustments).toEqual([local]);
+  });
+
+  it('honours an undo on this device while keeping the other device\'s new entries', () => {
+    const shared = makeAdjustment({ dateKey: '2026-12-15', kind: 'skipped' });
+    const remoteNew = makeAdjustment({ dateKey: '2026-12-16', kind: 'skipped' });
+    const merged = mergeUsersThreeWay(
+      [makeUser({ doseAdjustments: [shared] })],
+      [makeUser({ doseAdjustments: [] })],
+      [makeUser({ doseAdjustments: [shared, remoteNew] })]
+    );
+    expect(merged[0].doseAdjustments).toEqual([remoteNew]);
+  });
+
+  it('tolerates a base saved before skip/defer data existed', () => {
+    const { doseAdjustments: _omit, ...legacyBase } = makeUser();
+    void _omit;
+    const skip = makeAdjustment({ dateKey: '2026-12-16', kind: 'skipped' });
+    const merged = mergeUsersThreeWay(
+      [legacyBase as ReturnType<typeof makeUser>],
+      [makeUser({ doseAdjustments: [skip] })],
+      [makeUser({ name: 'Renamed' })]
+    );
+    expect(merged[0].doseAdjustments).toEqual([skip]);
+    expect(merged[0].name).toBe('Renamed');
   });
 });

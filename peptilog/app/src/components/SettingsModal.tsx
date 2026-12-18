@@ -213,7 +213,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               id="btn-export-schedule-ics"
               type="button"
               onClick={() => {
-                const count = exportScheduleAsIcs(activeUser.protocols, activeUser.name, 60);
+                const count = exportScheduleAsIcs(
+                  activeUser.protocols,
+                  activeUser.name,
+                  60,
+                  activeUser.doseAdjustments
+                );
                 setFeedback({
                   type: count > 0 ? 'success' : 'error',
                   text:

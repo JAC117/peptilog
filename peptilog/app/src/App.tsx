@@ -14,6 +14,7 @@ import {
 import type {
   AppState,
   CalculatorPrefill,
+  DoseAdjustment,
   DoseLog,
   InjectionZoneId,
   InventoryItem,
@@ -21,7 +22,7 @@ import type {
   UserProfile,
 } from './types';
 import { toMg } from './utils/calculations';
-import { toLocalDateKey } from './utils/schedule';
+import { doseAdjustmentId, toLocalDateKey } from './utils/schedule';
 import { mergeUsersThreeWay } from './utils/syncMerge';
 import {
   checkAddonHealth,
@@ -42,9 +43,19 @@ import { InventoryView } from './components/InventoryView';
 import { LogDoseModal } from './components/LogDoseModal';
 import { ProtocolModal } from './components/ProtocolModal';
 import { SettingsModal } from './components/SettingsModal';
+import { SkipDoseModal, type SkipDoseTarget } from './components/SkipDoseModal';
 import { UserSwitcher } from './components/UserSwitcher';
 
 const MAX_CONFLICT_RETRIES = 3;
+
+/** Records which scheduled day a deferred dose fulfils when it is logged on a different day. */
+function scheduledDateKeyField(
+  scheduledDateKey: string | undefined,
+  timestamp: string
+): { scheduledDateKey?: string } {
+  if (!scheduledDateKey) return {};
+  return scheduledDateKey === toLocalDateKey(new Date(timestamp)) ? {} : { scheduledDateKey };
+}
 
 function parseSyncedUsers(json: string): UserProfile[] {
   if (!json) return [];
@@ -96,7 +107,9 @@ export function App() {
     protocol: Protocol;
     slotIndex?: number;
     slotLabel?: string;
+    scheduledDateKey?: string;
   } | null>(null);
+  const [skipTarget, setSkipTarget] = useState<SkipDoseTarget | null>(null);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
 
@@ -280,6 +293,7 @@ export function App() {
       logs: [],
       disabledSites: [],
       inventory: [],
+      doseAdjustments: [],
       isSampleData: false,
     };
     setState((prev) => ({
@@ -339,6 +353,7 @@ export function App() {
     updateActiveUser((u) => ({
       ...u,
       protocols: u.protocols.filter((p) => p.id !== id),
+      doseAdjustments: u.doseAdjustments.filter((a) => a.protocolId !== id),
     }));
   };
 
@@ -372,6 +387,7 @@ export function App() {
     siteId: InjectionZoneId;
     timestamp: string;
     slotIndex?: number;
+    scheduledDateKey?: string;
     notes?: string;
   }) => {
     const {
@@ -383,6 +399,7 @@ export function App() {
       siteId,
       timestamp,
       slotIndex,
+      scheduledDateKey,
       notes,
     } = payload;
     const doseMg = toMg(doseAmount, doseUnit);
@@ -399,6 +416,7 @@ export function App() {
       siteId,
       timestamp,
       slotIndex,
+      ...scheduledDateKeyField(scheduledDateKey, timestamp),
       notes,
     };
 
@@ -435,6 +453,7 @@ export function App() {
       siteId: entry.siteId,
       timestamp: entry.timestamp,
       slotIndex: entry.slotIndex,
+      ...scheduledDateKeyField(entry.scheduledDateKey, entry.timestamp),
       notes: entry.notes,
     }));
 
@@ -490,6 +509,71 @@ export function App() {
         }),
       };
     });
+  };
+
+  // Skip / defer scheduled doses
+  const upsertDoseAdjustment = (
+    target: SkipDoseTarget,
+    build: (existing: DoseAdjustment | undefined) => Omit<
+      DoseAdjustment,
+      'id' | 'protocolId' | 'dateKey' | 'slotIndex' | 'createdAt'
+    >
+  ) => {
+    const id = doseAdjustmentId(target.protocol.id, target.scheduledDateKey, target.slotIndex);
+    updateActiveUser((u) => {
+      const existing = u.doseAdjustments.find((a) => a.id === id);
+      const next: DoseAdjustment = {
+        id,
+        protocolId: target.protocol.id,
+        dateKey: target.scheduledDateKey,
+        slotIndex: target.slotIndex,
+        createdAt: new Date().toISOString(),
+        ...build(existing),
+      };
+      return {
+        ...u,
+        doseAdjustments: existing
+          ? u.doseAdjustments.map((a) => (a.id === id ? next : a))
+          : [...u.doseAdjustments, next],
+      };
+    });
+  };
+
+  const handleDeferDose = (target: SkipDoseTarget, deferredUntil: string) => {
+    upsertDoseAdjustment(target, () => ({ kind: 'deferred', deferredUntil }));
+  };
+
+  const handleSkipDose = (target: SkipDoseTarget, reason?: string) => {
+    const todayKey = toLocalDateKey(new Date());
+    upsertDoseAdjustment(target, (existing) => {
+      // Skipping a dose on the day it was deferred to keeps that date, so it stays listed
+      // (as skipped) on that day's checklist and Undo can restore the deferral.
+      const keepDeferredUntil =
+        existing?.kind === 'deferred' &&
+        existing.deferredUntil &&
+        toLocalDateKey(new Date(existing.deferredUntil)) <= todayKey
+          ? existing.deferredUntil
+          : undefined;
+      return {
+        kind: 'skipped',
+        ...(keepDeferredUntil ? { deferredUntil: keepDeferredUntil } : {}),
+        ...(reason ? { reason } : {}),
+      };
+    });
+  };
+
+  const handleUndoDoseAdjustment = (adjustmentId: string) => {
+    updateActiveUser((u) => ({
+      ...u,
+      doseAdjustments: u.doseAdjustments.flatMap((a): DoseAdjustment[] => {
+        if (a.id !== adjustmentId) return [a];
+        // Undoing a skip of a deferred dose restores the deferral
+        if (a.kind === 'skipped' && a.deferredUntil) {
+          return [{ ...a, kind: 'deferred', reason: undefined }];
+        }
+        return [];
+      }),
+    }));
   };
 
   const handleToggleDisableSite = (siteId: InjectionZoneId) => {
@@ -589,6 +673,7 @@ export function App() {
       logs: [],
       disabledSites: [],
       inventory: [],
+      doseAdjustments: [],
       isSampleData: false,
     }));
   };
@@ -606,6 +691,8 @@ export function App() {
         protocols: data.protocols,
         logs: data.logs,
         disabledSites: data.disabledSites,
+        // Legacy single-user backups carry no skip/defer data and replace all protocols
+        doseAdjustments: [],
         isSampleData: false,
       }));
     }
@@ -737,9 +824,12 @@ export function App() {
             onDeleteProtocol={handleDeleteProtocol}
             onToggleProtocolActive={handleToggleProtocolActive}
             onReconstituteNewVial={handleReconstituteNewVial}
-            onOpenLogModal={(protocol, slotIndex, slotLabel) =>
-              setLogModalTarget({ protocol, slotIndex, slotLabel })
+            doseAdjustments={activeUser.doseAdjustments}
+            onOpenLogModal={(protocol, slotIndex, slotLabel, scheduledDateKey) =>
+              setLogModalTarget({ protocol, slotIndex, slotLabel, scheduledDateKey })
             }
+            onOpenSkipDialog={setSkipTarget}
+            onUndoDoseAdjustment={handleUndoDoseAdjustment}
             onOpenBatchLog={() => setBatchLogModalOpen(true)}
             onNavigateToSites={() => setActiveTab('sites')}
           />
@@ -778,6 +868,7 @@ export function App() {
           <HistoryView
             protocols={activeUser.protocols}
             logs={activeUser.logs}
+            doseAdjustments={activeUser.doseAdjustments}
             userName={activeUser.name}
             onDeleteLog={handleDeleteLog}
           />
@@ -852,6 +943,7 @@ export function App() {
         protocol={logModalTarget?.protocol ?? null}
         slotIndex={logModalTarget?.slotIndex}
         slotLabel={logModalTarget?.slotLabel}
+        scheduledDateKey={logModalTarget?.scheduledDateKey}
         logs={activeUser.logs}
         disabledSites={activeUser.disabledSites}
         onConfirm={handleConfirmLogDose}
@@ -862,8 +954,16 @@ export function App() {
         onClose={() => setBatchLogModalOpen(false)}
         protocols={activeUser.protocols}
         logs={activeUser.logs}
+        doseAdjustments={activeUser.doseAdjustments}
         disabledSites={activeUser.disabledSites}
         onConfirmBatch={handleConfirmBatchLog}
+      />
+
+      <SkipDoseModal
+        target={skipTarget}
+        onClose={() => setSkipTarget(null)}
+        onDefer={handleDeferDose}
+        onSkip={handleSkipDose}
       />
 
       <SettingsModal

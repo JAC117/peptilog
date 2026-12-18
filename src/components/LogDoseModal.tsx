@@ -27,6 +27,8 @@ interface LogDoseModalProps {
   protocol: Protocol | null;
   slotIndex?: number;
   slotLabel?: string;
+  /** Scheduled date this dose fulfils, when logging a dose deferred from an earlier day. */
+  scheduledDateKey?: string;
   logs: DoseLog[];
   disabledSites: InjectionZoneId[];
   onConfirm: (payload: {
@@ -38,6 +40,7 @@ interface LogDoseModalProps {
     siteId: InjectionZoneId;
     timestamp: string;
     slotIndex?: number;
+    scheduledDateKey?: string;
     notes?: string;
   }) => void;
 }
@@ -58,7 +61,7 @@ type LogDoseFormProps = Omit<LogDoseModalProps, 'isOpen' | 'protocol'> & {
 export const LogDoseModal: React.FC<LogDoseModalProps> = ({ isOpen, protocol, ...rest }) => {
   if (!isOpen || !protocol) return null;
   return (
-    <LogDoseForm key={`${protocol.id}-${rest.slotIndex ?? 'adhoc'}`} protocol={protocol} {...rest} />
+    <LogDoseForm key={`${protocol.id}-${rest.scheduledDateKey ?? 'today'}-${rest.slotIndex ?? 'adhoc'}`} protocol={protocol} {...rest} />
   );
 };
 
@@ -67,6 +70,7 @@ const LogDoseForm: React.FC<LogDoseFormProps> = ({
   protocol,
   slotIndex,
   slotLabel,
+  scheduledDateKey,
   logs,
   disabledSites,
   onConfirm,
@@ -142,6 +146,7 @@ const LogDoseForm: React.FC<LogDoseFormProps> = ({
       siteId,
       timestamp: dt.toISOString(),
       slotIndex,
+      scheduledDateKey,
       notes: notes.trim() || undefined,
     });
     onClose();

@@ -193,6 +193,7 @@ export function createSeedData(): AppState {
         logs,
         disabledSites: [],
         inventory,
+        doseAdjustments: [],
         isSampleData: true,
       },
     ],

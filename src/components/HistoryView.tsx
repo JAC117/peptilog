@@ -5,14 +5,19 @@ import {
   ChevronRight,
   Flame,
   Search,
+  SkipForward,
   Trash2,
 } from 'lucide-react';
-import type { DoseLog, Protocol, Route } from '../types';
+import type { DoseAdjustment, DoseLog, Protocol, Route } from '../types';
 import { formatNumber } from '../utils/calculations';
 import { exportLogsAsIcs, exportScheduleAsIcs } from '../utils/calendar';
 import {
   computeAdherenceStreak,
+  formatRelativeDayTime,
+  getLogScheduleDateKey,
   getScheduledSlotsForDate,
+  getSlotStatus,
+  parseLocalDateKey,
   toLocalDateKey,
 } from '../utils/schedule';
 import { ZONE_MAP } from '../utils/sites';
@@ -20,6 +25,7 @@ import { ZONE_MAP } from '../utils/sites';
 interface HistoryViewProps {
   protocols: Protocol[];
   logs: DoseLog[];
+  doseAdjustments: DoseAdjustment[];
   userName?: string;
   onDeleteLog: (logId: string) => void;
 }
@@ -29,6 +35,7 @@ const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 export const HistoryView: React.FC<HistoryViewProps> = ({
   protocols,
   logs,
+  doseAdjustments,
   userName,
   onDeleteLog,
 }) => {
@@ -44,8 +51,8 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   const [searchQuery, setSearchQuery] = useState<string>('');
 
   const { streakDays, adherence30d } = useMemo(
-    () => computeAdherenceStreak(protocols, logs, today),
-    [protocols, logs, today]
+    () => computeAdherenceStreak(protocols, logs, today, doseAdjustments),
+    [protocols, logs, today, doseAdjustments]
   );
 
   // Build calendar grid for viewMonth
@@ -60,20 +67,23 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
       dayNum?: number;
       scheduled: number;
       completed: number;
+      skipped: number;
       isFuture?: boolean;
       isToday?: boolean;
     }> = [];
 
     for (let i = 0; i < firstDow; i++) {
-      cells.push({ dateKey: null, scheduled: 0, completed: 0 });
+      cells.push({ dateKey: null, scheduled: 0, completed: 0, skipped: 0 });
     }
 
     for (let d = 1; d <= daysInMonth; d++) {
       const dt = new Date(year, month, d);
       const key = toLocalDateKey(dt);
-      const slots = getScheduledSlotsForDate(protocols, logs, key);
-      const dayLogs = logs.filter((l) => toLocalDateKey(new Date(l.timestamp)) === key);
-      const scheduled = slots.length;
+      const slots = getScheduledSlotsForDate(protocols, logs, key, doseAdjustments);
+      const dayLogs = logs.filter((l) => getLogScheduleDateKey(l) === key);
+      // Skipped doses are excluded from what was due that day
+      const skipped = slots.filter((s) => getSlotStatus(s) === 'skipped').length;
+      const scheduled = slots.length - skipped;
       const completed = Math.max(slots.filter((s) => Boolean(s.logged)).length, dayLogs.length);
       const isFuture = key > todayKey;
       const isToday = key === todayKey;
@@ -83,13 +93,25 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
         dayNum: d,
         scheduled,
         completed,
+        skipped,
         isFuture,
         isToday,
       });
     }
 
     return cells;
-  }, [viewMonth, protocols, logs, todayKey]);
+  }, [viewMonth, protocols, logs, doseAdjustments, todayKey]);
+
+  // Skipped and deferred doses for the selected day
+  const selectedDayAdjustedSlots = useMemo(() => {
+    if (!selectedDayKey) return [];
+    return getScheduledSlotsForDate(protocols, logs, selectedDayKey, doseAdjustments).filter(
+      (slot) => {
+        const status = getSlotStatus(slot);
+        return status === 'skipped' || status === 'deferred';
+      }
+    );
+  }, [selectedDayKey, protocols, logs, doseAdjustments]);
 
   const filteredLogs = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -130,6 +152,9 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
     if (cell.completed > 0 && cell.completed < cell.scheduled) {
       return 'bg-amber-500/20 dark:bg-amber-500/25 text-amber-900 dark:text-amber-200 border-amber-400/50 dark:border-amber-600/50 font-semibold';
     }
+    if (cell.skipped > 0 && cell.scheduled === 0 && cell.completed === 0) {
+      return 'bg-slate-100/70 dark:bg-slate-800/40 text-slate-500 dark:text-slate-400 border-dashed border-slate-300 dark:border-slate-600';
+    }
     if (cell.scheduled > 0 && cell.completed === 0 && !cell.isToday) {
       return 'bg-rose-500/15 dark:bg-rose-500/20 text-rose-800 dark:text-rose-200 border-rose-300/60 dark:border-rose-700/50';
     }
@@ -161,7 +186,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
           </div>
           <button
             type="button"
-            onClick={() => exportScheduleAsIcs(protocols, userName, 60)}
+            onClick={() => exportScheduleAsIcs(protocols, userName, 60, doseAdjustments)}
             title="Export next 60 days of scheduled doses (.ics)"
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-teal-500 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
           >
@@ -219,6 +244,9 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
             <span className="inline-flex items-center gap-1.5">
               <span className="w-3 h-3 rounded bg-rose-500/25 border border-rose-500/60" /> Missed
             </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-3 h-3 rounded bg-slate-100 dark:bg-slate-800 border border-dashed border-slate-400" /> Skipped
+            </span>
             {selectedDayKey && (
               <button
                 type="button"
@@ -249,6 +277,16 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
               <button
                 key={cell.dateKey}
                 type="button"
+                title={
+                  cell.scheduled > 0 || cell.completed > 0 || cell.skipped > 0
+                    ? [
+                        `${cell.completed} of ${Math.max(cell.scheduled, cell.completed)} logged`,
+                        cell.skipped > 0 ? `${cell.skipped} skipped` : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')
+                    : undefined
+                }
                 onClick={() =>
                   setSelectedDayKey((prev) => (prev === cell.dateKey ? null : cell.dateKey))
                 }
@@ -263,15 +301,73 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                 }`}
               >
                 <span className="font-mono text-xs">{cell.dayNum}</span>
-                {(cell.completed > 0 || (cell.scheduled > 0 && !cell.isFuture)) && (
+                {cell.completed > 0 || (cell.scheduled > 0 && !cell.isFuture) ? (
                   <span className="font-mono text-[10px] leading-none opacity-85">
                     {cell.completed}/{Math.max(cell.scheduled, cell.completed)}
+                    {cell.skipped > 0 && (
+                      <span className="opacity-70 ml-1 inline-flex items-center gap-px align-middle">
+                        <SkipForward className="w-2.5 h-2.5" aria-hidden="true" />
+                        {cell.skipped}
+                      </span>
+                    )}
                   </span>
+                ) : (
+                  cell.skipped > 0 && (
+                    <span className="text-[10px] leading-none opacity-85">Skipped</span>
+                  )
                 )}
               </button>
             );
           })}
         </div>
+
+        {selectedDayKey && selectedDayAdjustedSlots.length > 0 && (
+          <div className="mt-4 pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Skipped &amp; deferred ·{' '}
+              {parseLocalDateKey(selectedDayKey).toLocaleDateString(undefined, {
+                weekday: 'short',
+                month: 'short',
+                day: 'numeric',
+              })}
+            </h3>
+            <ul className="space-y-1.5">
+              {selectedDayAdjustedSlots.map((slot) => {
+                const adj = slot.adjustment!;
+                return (
+                  <li
+                    key={adj.id}
+                    className="flex flex-wrap items-center gap-2 text-xs text-slate-600 dark:text-slate-300"
+                  >
+                    <span
+                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                      style={{ backgroundColor: slot.protocol.color }}
+                    />
+                    <span className="font-semibold text-slate-900 dark:text-slate-100">
+                      {slot.protocol.name}
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[11px]">
+                      {slot.slotLabel}
+                    </span>
+                    {adj.kind === 'skipped' ? (
+                      <span className="text-amber-700 dark:text-amber-300 font-medium">
+                        Skipped{adj.reason ? ` · ${adj.reason}` : ''}
+                      </span>
+                    ) : (
+                      <span className="text-sky-700 dark:text-sky-300 font-medium">
+                        Deferred to{' '}
+                        {adj.deferredUntil
+                          ? formatRelativeDayTime(new Date(adj.deferredUntil), today)
+                          : '—'}
+                        {adj.deferredUntil && new Date(adj.deferredUntil) < today && ' · not logged'}
+                      </span>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
       </div>
 
       {/* Filterable Log Table */}

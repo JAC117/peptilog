@@ -59,7 +59,29 @@ export interface DoseLog {
   siteId: InjectionZoneId;
   timestamp: string; // ISO 8601
   slotIndex?: number; // 0 = single/AM, 1 = PM
+  /** Scheduled date (YYYY-MM-DD) this dose fulfils when it differs from the logged date (a deferred dose). */
+  scheduledDateKey?: string;
   notes?: string;
+}
+
+export type DoseAdjustmentKind = 'skipped' | 'deferred';
+
+/**
+ * A user decision about one scheduled dose slot that was not (yet) logged:
+ * skipped on purpose, or deferred to a later time. At most one per slot.
+ */
+export interface DoseAdjustment {
+  /** Deterministic per slot (see doseAdjustmentId) so devices editing the same slot merge cleanly. */
+  id: string;
+  protocolId: string;
+  /** Originally scheduled date, YYYY-MM-DD (local). */
+  dateKey: string;
+  slotIndex: number;
+  kind: DoseAdjustmentKind;
+  /** ISO 8601 time the dose was deferred to (kind === 'deferred'). */
+  deferredUntil?: string;
+  reason?: string;
+  createdAt: string; // ISO 8601
 }
 
 export type StorageLocation = 'freezer' | 'fridge' | 'room_temp';
@@ -90,6 +112,7 @@ export interface UserProfile {
   logs: DoseLog[];
   disabledSites: InjectionZoneId[];
   inventory: InventoryItem[];
+  doseAdjustments: DoseAdjustment[];
   isSampleData: boolean;
 }
 
