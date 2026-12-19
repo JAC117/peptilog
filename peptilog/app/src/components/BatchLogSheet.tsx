@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -33,6 +33,8 @@ export interface BatchLogEntry {
   slotIndex?: number;
   /** Scheduled date fulfilled by a dose deferred from an earlier day. */
   scheduledDateKey?: string;
+  /** An extra dose outside the schedule (never counts toward a scheduled slot). */
+  unscheduled?: boolean;
   notes?: string;
 }
 
@@ -75,7 +77,8 @@ const ROUTE_ORDER: Route[] = ['SubQ', 'IM'];
  */
 export const BatchLogSheet: React.FC<BatchLogSheetProps> = ({ items, ...rest }) => {
   if (!items || items.length === 0) return null;
-  return <BatchLogSheetForm items={items} {...rest} />;
+  // A different set of doses starts a fresh form, so per-dose drafts always match the items
+  return <BatchLogSheetForm key={items.map((i) => i.key).join('|')} items={items} {...rest} />;
 };
 
 const BatchLogSheetForm: React.FC<BatchLogSheetProps & { items: BatchLogItem[] }> = ({
@@ -104,6 +107,16 @@ const BatchLogSheetForm: React.FC<BatchLogSheetProps & { items: BatchLogItem[] }
     toDatetimeLocalValue(openedAt)
   );
   const [sharedNotes, setSharedNotes] = useState<string>('');
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  // Move focus into the sheet while it is open, and give it back to whatever opened it
+  useEffect(() => {
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    dialogRef.current?.focus();
+    return () => {
+      if (opener?.isConnected) opener.focus();
+    };
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -121,7 +134,10 @@ const BatchLogSheetForm: React.FC<BatchLogSheetProps & { items: BatchLogItem[] }
   const evaluatedRows = useMemo(
     () =>
       items.map((item) => {
-        const draft = drafts[item.key];
+        const draft = drafts[item.key] ?? {
+          doseAmount: String(item.protocol.doseAmount),
+          doseUnit: item.protocol.doseUnit,
+        };
         const parsedDose = parseFloat(draft.doseAmount) || 0;
         const isDefault =
           parsedDose === item.protocol.doseAmount && draft.doseUnit === item.protocol.doseUnit;
@@ -170,7 +186,14 @@ const BatchLogSheetForm: React.FC<BatchLogSheetProps & { items: BatchLogItem[] }
   const doseWord = count === 1 ? 'Dose' : 'Doses';
 
   const updateDraft = (key: string, patch: Partial<DoseDraft>) => {
-    setDrafts((prev) => ({ ...prev, [key]: { ...prev[key], ...patch } }));
+    setDrafts((prev) => {
+      const item = items.find((i) => i.key === key);
+      const current = prev[key] ??
+        (item
+          ? { doseAmount: String(item.protocol.doseAmount), doseUnit: item.protocol.doseUnit }
+          : { doseAmount: '', doseUnit: 'mcg' as MassUnit });
+      return { ...prev, [key]: { ...current, ...patch } };
+    });
   };
 
   const toggleEditing = (key: string) => {
@@ -215,6 +238,7 @@ const BatchLogSheetForm: React.FC<BatchLogSheetProps & { items: BatchLogItem[] }
         timestamp: timestamps[idx],
         slotIndex: r.item.slotIndex,
         scheduledDateKey: r.item.scheduledDateKey,
+        ...(r.item.kind === 'extra' ? { unscheduled: true } : {}),
         notes: noteText,
       }))
     );
@@ -228,10 +252,12 @@ const BatchLogSheetForm: React.FC<BatchLogSheetProps & { items: BatchLogItem[] }
       }}
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby="batch-sheet-title"
-        className="w-full max-w-2xl max-h-[90vh] overflow-y-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl"
+        className="outline-none w-full max-w-2xl max-h-[90vh] overflow-y-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl"
       >
         {/* Header */}
         <div className="sticky top-0 z-10 flex items-center justify-between px-6 py-4 bg-white dark:bg-slate-900 border-b border-slate-100 dark:border-slate-800">

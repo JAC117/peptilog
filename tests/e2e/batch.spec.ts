@@ -91,11 +91,15 @@ test('Back keeps the selection; Cancel and Escape leave select mode without logg
   expect((await serverState(page)).users.flatMap((u) => u.logs)).toHaveLength(before);
 });
 
-test('extra doses come from "Add extra dose", are never preticked, and log without a slot', async ({
+test('extra doses come from "Add extra dose", are never preticked, and never count as a scheduled dose', async ({
   browser,
 }) => {
   const page = await openDevice(browser, futureDay(freshDayOffset(), 9));
   const note = `extra-${Date.now()}`;
+  const dueBefore = await page.locator('[data-slot-status="pending"]').evaluateAll((rows) =>
+    rows.map((r) => r.getAttribute('data-slot-key'))
+  );
+  expect(dueBefore.length).toBeGreaterThan(0);
 
   await startSelecting(page);
   await expect(page.locator('[data-extra-protocol]')).toHaveCount(0);
@@ -120,6 +124,49 @@ test('extra doses come from "Add extra dose", are never preticked, and log witho
   const [log] = await logsWithNote(page, note);
   expect(log.protocolId).toBe(protocolId);
   expect(log.slotIndex).toBeUndefined();
+  expect(log.unscheduled).toBe(true);
+
+  // Every scheduled dose that was due is still due: the extra didn't fill one of them
+  for (const key of dueBefore) {
+    await expect(page.locator(`[data-slot-key="${key}"]`)).toHaveAttribute(
+      'data-slot-status',
+      'pending'
+    );
+  }
+});
+
+test('the confirm sheet takes focus and the checklist behind it is inert until Back', async ({
+  browser,
+}) => {
+  const page = await openDevice(browser, futureDay(freshDayOffset(), 9));
+  await startSelecting(page);
+  await reviewButton(page).focus();
+  await reviewButton(page).press('Enter');
+
+  const sheet = page.getByRole('dialog');
+  await expect(sheet).toBeVisible();
+  await expect
+    .poll(() => page.evaluate(() => Boolean(document.activeElement?.closest('[role="dialog"]'))))
+    .toBe(true);
+
+  // Background selection controls can't be reached, so the selection can't change underneath
+  for (const id of ['#btn-add-extra-dose', '#btn-review-batch', '#btn-select-all']) {
+    expect(
+      await page.locator(id).evaluate((el) => Boolean(el.closest('[inert]'))),
+      `${id} should be inert`
+    ).toBe(true);
+  }
+  for (let i = 0; i < 6; i++) await page.keyboard.press('Shift+Tab');
+  await expect(sheet).toBeVisible();
+  await expect(
+    page.evaluate(() => document.activeElement?.closest('[inert]') === null)
+  ).resolves.toBe(true);
+
+  // Back returns focus to the "Log N doses" button, now interactive again
+  await sheet.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(sheet).toBeHidden();
+  await expect(reviewButton(page)).toBeFocused();
+  expect(await reviewButton(page).evaluate((el) => Boolean(el.closest('[inert]')))).toBe(false);
 });
 
 test('a mixed SubQ + IM batch only allows a site that suits both routes', async ({ browser }) => {

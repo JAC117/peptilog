@@ -35,6 +35,7 @@ import {
   type ChecklistItem,
 } from '../utils/schedule';
 import { getRecommendedSite, ZONE_MAP } from '../utils/sites';
+import { useCurrentDate } from '../utils/useCurrentDate';
 
 /**
  * A native checkbox drawn as a circle so ticking matches the checklist's status circles:
@@ -99,7 +100,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onConfirmBatch,
   onNavigateToSites,
 }) => {
-  const today = useMemo(() => new Date(), []);
+  const today = useCurrentDate();
   const todayKey = toLocalDateKey(today);
 
   const checklist = useMemo(
@@ -202,6 +203,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   };
 
   const openBatchSheet = () => {
+    if (sheetItems) return; // already open
     const items: BatchLogItem[] = [
       ...dueItems
         .filter((item) => selectedKeys.has(slotKeyOf(item)))
@@ -280,7 +282,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   });
 
   return (
-    <div className={`space-y-6 ${selecting ? 'pb-24' : ''}`}>
+    <>
+    {/* While the confirm sheet is open, everything behind it is inert (not focusable or clickable) */}
+    <div className={`space-y-6 ${selecting ? 'pb-24' : ''}`} inert={Boolean(sheetItems)}>
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
@@ -757,13 +761,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       )}
 
-      <BatchLogSheet
-        items={sheetItems}
-        logs={logs}
-        disabledSites={disabledSites}
-        onBack={() => setSheetItems(null)}
-        onConfirm={handleConfirmBatch}
-      />
 
       {/* Active Protocols Grid */}
       <section className="space-y-3">
@@ -919,5 +916,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         )}
       </section>
     </div>
+
+      <BatchLogSheet
+        items={sheetItems}
+        logs={logs}
+        disabledSites={disabledSites}
+        onBack={() => setSheetItems(null)}
+        onConfirm={handleConfirmBatch}
+      />
+    </>
   );
 };

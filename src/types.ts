@@ -61,6 +61,8 @@ export interface DoseLog {
   slotIndex?: number; // 0 = single/AM, 1 = PM
   /** Scheduled date (YYYY-MM-DD) this dose fulfils when it differs from the logged date (a deferred dose). */
   scheduledDateKey?: string;
+  /** An extra dose taken on purpose outside the schedule: never counts toward a scheduled slot. */
+  unscheduled?: boolean;
   notes?: string;
 }
 

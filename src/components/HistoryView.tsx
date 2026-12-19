@@ -21,6 +21,7 @@ import {
   toLocalDateKey,
 } from '../utils/schedule';
 import { ZONE_MAP } from '../utils/sites';
+import { useCurrentDate } from '../utils/useCurrentDate';
 
 interface HistoryViewProps {
   protocols: Protocol[];
@@ -39,7 +40,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   userName,
   onDeleteLog,
 }) => {
-  const today = useMemo(() => new Date(), []);
+  const today = useCurrentDate();
   const todayKey = toLocalDateKey(today);
 
   const [viewMonth, setViewMonth] = useState<Date>(
@@ -84,7 +85,12 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
       // Skipped doses are excluded from what was due that day
       const skipped = slots.filter((s) => getSlotStatus(s) === 'skipped').length;
       const scheduled = slots.length - skipped;
-      const completed = Math.max(slots.filter((s) => Boolean(s.logged)).length, dayLogs.length);
+      // Extra (unscheduled) doses only count toward days with nothing else due
+      const loggedSlots = slots.filter((s) => Boolean(s.logged)).length;
+      const completed =
+        scheduled > 0
+          ? Math.max(loggedSlots, dayLogs.filter((l) => !l.unscheduled).length)
+          : dayLogs.length;
       const isFuture = key > todayKey;
       const isToday = key === todayKey;
 

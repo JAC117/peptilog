@@ -141,13 +141,13 @@ export function getScheduledSlotsForDate(
     const count = getScheduledDoseCount(protocol, dateKey);
     if (count === 0) continue;
 
-    const protoLogs = dayLogs
-      .filter((l) => l.protocolId === protocol.id)
-      .sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
+    const matchedBySlot = matchLogsToSlots(
+      dayLogs.filter((l) => l.protocolId === protocol.id),
+      count
+    );
 
     for (let i = 0; i < count; i++) {
-      const matched =
-        protoLogs.find((l) => l.slotIndex === i) ?? protoLogs[i];
+      const matched = matchedBySlot[i];
       slots.push({
         protocol,
         slotIndex: i,
@@ -166,6 +166,31 @@ export function getScheduledSlotsForDate(
     }
   }
 
+  return slots;
+}
+
+/**
+ * Assigns a protocol's logs for one day to its `count` scheduled slots:
+ * - a log with a valid slotIndex claims that slot (the earliest one wins);
+ * - logs without a usable slotIndex (e.g. logged from a protocol card, or from before slot
+ *   tracking) fill the remaining open slots in time order;
+ * - unscheduled extra doses never fill a slot, and a log for one slot never fills another.
+ */
+function matchLogsToSlots(protoLogs: DoseLog[], count: number): Array<DoseLog | undefined> {
+  const byTime = protoLogs
+    .filter((l) => !l.unscheduled)
+    .sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
+  const slots: Array<DoseLog | undefined> = new Array(count).fill(undefined);
+  const hasSlot = (l: DoseLog) =>
+    typeof l.slotIndex === 'number' && Number.isInteger(l.slotIndex) && l.slotIndex >= 0 && l.slotIndex < count;
+
+  for (const log of byTime) {
+    if (hasSlot(log) && !slots[log.slotIndex!]) slots[log.slotIndex!] = log;
+  }
+  const loose = byTime.filter((l) => !hasSlot(l));
+  for (let i = 0; i < count && loose.length > 0; i++) {
+    if (!slots[i]) slots[i] = loose.shift();
+  }
   return slots;
 }
 

@@ -5,6 +5,9 @@
 - **Log several doses straight from Today's Doses.** The separate **Log Multiple** button and modal are replaced by **Select doses** on the checklist: every dose still due today starts ticked, rows toggle with a tap, and a bar at the bottom shows **N selected · Cancel · Log N doses**. **Add extra dose** adds an unscheduled dose of any active protocol (never preticked), replacing the old "Ad-hoc Dose" rows.
 - **Log N doses** opens a short confirm sheet: the chosen doses (with **Change dose** for per-dose amounts), **one shared injection site** for all of them, the administration time, and shared notes. **Back** returns to the checklist with the selection kept.
 - The shared site defaults to the least recently used zone that suits every selected dose's route and follows the selection until a site is picked by hand (**Use recommended** switches back). Zones that don't suit a selected route are unavailable in the list; choosing one on the Body Map blocks logging with an explanation.
+- Extra doses are recorded as unscheduled: they deduct from the vial but never count as a scheduled dose, toward adherence, or toward the streak.
+- Fixed logging only a twice-daily protocol's **PM** dose also marking its **AM** dose as logged. Logs now count only toward their own slot; doses logged from a protocol card still fill the next open slot.
+- The dashboard and History now move to the new day at midnight and whenever the app is shown again, instead of keeping the day they were first opened on.
 
 ## 2.1.0
 

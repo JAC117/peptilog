@@ -18,6 +18,7 @@ export interface ServerState {
       slotIndex?: number;
       protocolId: string;
       siteId: string;
+      unscheduled?: boolean;
     }>;
     doseAdjustments?: Array<{
       id: string;

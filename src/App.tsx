@@ -453,6 +453,7 @@ export function App() {
       timestamp: entry.timestamp,
       slotIndex: entry.slotIndex,
       ...scheduledDateKeyField(entry.scheduledDateKey, entry.timestamp),
+      ...(entry.unscheduled ? { unscheduled: true } : {}),
       notes: entry.notes,
     }));
 

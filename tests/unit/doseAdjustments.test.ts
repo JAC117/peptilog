@@ -176,3 +176,61 @@ describe('computeAdherenceStreak with skipped and deferred doses', () => {
     expect(computeAdherenceStreak([start], logs, now)).toEqual({ streakDays: 3, adherence30d: 100 });
   });
 });
+
+describe('matching logs to scheduled slots', () => {
+  const twice = makeProtocol({ id: 'p2', frequencyType: 'twice_daily', startDate: '2026-11-01' });
+  const at = (hour: number, extra: Partial<Parameters<typeof makeLog>[1]> = {}) =>
+    makeLog(`l-${hour}-${extra.slotIndex ?? 'x'}-${extra.unscheduled ? 'u' : ''}`, {
+      protocolId: 'p2',
+      timestamp: localIso(TODAY, hour),
+      ...extra,
+    });
+  const statuses = (logs: ReturnType<typeof makeLog>[], protocol = twice) =>
+    getScheduledSlotsForDate([protocol], logs, TODAY).map(getSlotStatus);
+
+  it('never counts an extra (unscheduled) dose toward a scheduled slot', () => {
+    expect(statuses([at(9, { unscheduled: true })])).toEqual(['pending', 'pending']);
+    expect(statuses([at(8, { slotIndex: 0 }), at(9, { unscheduled: true })])).toEqual([
+      'logged',
+      'pending',
+    ]);
+  });
+
+  it('does not let a PM log also mark the AM dose as taken', () => {
+    expect(statuses([at(20, { slotIndex: 1 })])).toEqual(['pending', 'logged']);
+  });
+
+  it('does not let a duplicate AM log fill the PM slot', () => {
+    expect(statuses([at(8, { slotIndex: 0 }), at(9, { slotIndex: 0 })])).toEqual([
+      'logged',
+      'pending',
+    ]);
+  });
+
+  it('fills open slots in time order with logs that have no slot (e.g. from a protocol card)', () => {
+    expect(statuses([at(9)])).toEqual(['logged', 'pending']);
+    expect(statuses([at(20, { slotIndex: 1 }), at(9)])).toEqual(['logged', 'logged']);
+    const [am, pm] = getScheduledSlotsForDate([twice], [at(21), at(7)], TODAY);
+    expect(am.logged?.timestamp).toBe(localIso(TODAY, 7));
+    expect(pm.logged?.timestamp).toBe(localIso(TODAY, 21));
+  });
+
+  it('treats a slot index that no longer exists (schedule changed) as a log without a slot', () => {
+    const nowDaily = { ...twice, frequencyType: 'daily' as const };
+    expect(statuses([at(20, { slotIndex: 1 })], nowDaily)).toEqual(['logged']);
+  });
+
+  it('keeps extra doses out of adherence', () => {
+    const now = new Date(2026, 11, 16, 12, 0, 0);
+    const p = makeProtocol({ id: 'p1', frequencyType: 'daily', startDate: '2026-12-15' });
+    const extraYesterday = makeLog('extra', {
+      protocolId: 'p1',
+      timestamp: localIso('2026-12-15', 9),
+      unscheduled: true,
+    });
+    expect(computeAdherenceStreak([p], [extraYesterday], now)).toEqual({
+      streakDays: 0,
+      adherence30d: 0,
+    });
+  });
+});
