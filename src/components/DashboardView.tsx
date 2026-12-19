@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CalendarCheck2,
@@ -6,7 +6,7 @@ import {
   Clock,
   Edit3,
   Flame,
-  Layers,
+  ListChecks,
   Pause,
   Play,
   Plus,
@@ -16,9 +16,11 @@ import {
   Syringe,
   Trash2,
   Undo2,
+  X,
 } from 'lucide-react';
 import type { DoseAdjustment, DoseLog, InjectionZoneId, Protocol } from '../types';
 import type { SkipDoseTarget } from './SkipDoseModal';
+import { BatchLogSheet, type BatchLogEntry, type BatchLogItem } from './BatchLogSheet';
 import { formatNumber } from '../utils/calculations';
 import {
   computeAdherenceStreak,
@@ -51,7 +53,7 @@ interface DashboardViewProps {
   ) => void;
   onOpenSkipDialog: (target: SkipDoseTarget) => void;
   onUndoDoseAdjustment: (adjustmentId: string) => void;
-  onOpenBatchLog: () => void;
+  onConfirmBatch: (entries: BatchLogEntry[]) => void;
   onNavigateToSites: () => void;
 }
 
@@ -68,7 +70,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onOpenLogModal,
   onOpenSkipDialog,
   onUndoDoseAdjustment,
-  onOpenBatchLog,
+  onConfirmBatch,
   onNavigateToSites,
 }) => {
   const today = useMemo(() => new Date(), []);
@@ -108,6 +110,115 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     adjustment: item.adjustment,
   });
 
+  // Select several doses on the checklist and log them together at one injection site
+  const [selecting, setSelecting] = useState(false);
+  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => new Set());
+  const [extraProtocolIds, setExtraProtocolIds] = useState<string[]>([]);
+  const [extraMenuOpen, setExtraMenuOpen] = useState(false);
+  const [sheetItems, setSheetItems] = useState<BatchLogItem[] | null>(null);
+
+  const slotKeyOf = (item: ChecklistItem) =>
+    `${item.protocol.id}|${item.scheduledDateKey}|${item.slotIndex}`;
+  const extraKeyOf = (protocolId: string) => `extra|${protocolId}`;
+
+  const dueItems = checklist.filter(isChecklistItemDue);
+  const activeProtocols = protocols.filter((p) => p.active);
+  const extraProtocols = extraProtocolIds
+    .map((id) => activeProtocols.find((p) => p.id === id))
+    .filter((p): p is Protocol => Boolean(p));
+  const availableExtras = activeProtocols.filter((p) => !extraProtocolIds.includes(p.id));
+  // Only keys that are still selectable count (a dose may be logged on another device meanwhile)
+  const selectableKeys = [
+    ...dueItems.map(slotKeyOf),
+    ...extraProtocols.map((p) => extraKeyOf(p.id)),
+  ];
+  const selectedCount = selectableKeys.filter((k) => selectedKeys.has(k)).length;
+  const allSelected = selectableKeys.length > 0 && selectedCount === selectableKeys.length;
+  const canStartSelecting = dueItems.length > 0 || activeProtocols.length > 0;
+
+  const startSelecting = () => {
+    setSelectedKeys(new Set(dueItems.map(slotKeyOf)));
+    setExtraProtocolIds([]);
+    setExtraMenuOpen(false);
+    setSelecting(true);
+  };
+
+  const stopSelecting = () => {
+    setSelecting(false);
+    setSelectedKeys(new Set());
+    setExtraProtocolIds([]);
+    setExtraMenuOpen(false);
+    setSheetItems(null);
+  };
+
+  const toggleKey = (key: string) => {
+    setSelectedKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const addExtraDose = (protocolId: string) => {
+    setExtraProtocolIds((prev) => (prev.includes(protocolId) ? prev : [...prev, protocolId]));
+    setSelectedKeys((prev) => new Set(prev).add(extraKeyOf(protocolId)));
+    setExtraMenuOpen(false);
+  };
+
+  const removeExtraDose = (protocolId: string) => {
+    setExtraProtocolIds((prev) => prev.filter((id) => id !== protocolId));
+    setSelectedKeys((prev) => {
+      const next = new Set(prev);
+      next.delete(extraKeyOf(protocolId));
+      return next;
+    });
+  };
+
+  const openBatchSheet = () => {
+    const items: BatchLogItem[] = [
+      ...dueItems
+        .filter((item) => selectedKeys.has(slotKeyOf(item)))
+        .map((item) => ({
+          key: slotKeyOf(item),
+          kind: 'scheduled' as const,
+          protocol: item.protocol,
+          label: slotLabelFor(item),
+          slotIndex: item.slotIndex,
+          scheduledDateKey: item.carriedOver ? item.scheduledDateKey : undefined,
+        })),
+      ...extraProtocols
+        .filter((p) => selectedKeys.has(extraKeyOf(p.id)))
+        .map((p) => ({
+          key: extraKeyOf(p.id),
+          kind: 'extra' as const,
+          protocol: p,
+          label: 'Extra dose',
+        })),
+    ];
+    if (items.length > 0) setSheetItems(items);
+  };
+
+  const handleConfirmBatch = (entries: BatchLogEntry[]) => {
+    onConfirmBatch(entries);
+    stopSelecting();
+  };
+
+  // Escape leaves selection (the confirm sheet handles Escape itself while open)
+  useEffect(() => {
+    if (!selecting || sheetItems) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSelecting(false);
+        setSelectedKeys(new Set());
+        setExtraProtocolIds([]);
+        setExtraMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selecting, sheetItems]);
+
   const nextSite = useMemo(
     () => getRecommendedSite(logs, disabledSites),
     [logs, disabledSites]
@@ -143,7 +254,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   });
 
   return (
-    <div className="space-y-6">
+    <div className={`space-y-6 ${selecting ? 'pb-24' : ''}`}>
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
@@ -156,17 +267,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
-          {protocols.some((p) => p.active) && (
-            <button
-              id="btn-batch-log"
-              type="button"
-              onClick={onOpenBatchLog}
-              className="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-teal-500 text-slate-700 dark:text-slate-200 text-sm font-semibold shadow-xs transition-colors cursor-pointer"
-            >
-              <Layers className="w-4 h-4 text-teal-600 dark:text-teal-400" />
-              Log Multiple
-            </button>
-          )}
           <button
             id="btn-new-protocol"
             type="button"
@@ -281,14 +381,53 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
       {/* Today's Doses Checklist */}
       <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs">
-        <div className="flex items-center justify-between mb-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
           <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
             Today&apos;s Doses
           </h2>
-          <span className="text-xs font-mono text-slate-400">
-            {completedToday}/{dueToday.length} completed
-          </span>
+          {selecting ? (
+            <div className="flex items-center gap-3 text-xs">
+              <span className="font-semibold text-teal-700 dark:text-teal-300">
+                {selectedCount} selected
+              </span>
+              {selectableKeys.length > 0 && (
+                <button
+                  id="btn-select-all"
+                  type="button"
+                  onClick={() =>
+                    setSelectedKeys(allSelected ? new Set() : new Set(selectableKeys))
+                  }
+                  className="font-semibold text-slate-600 dark:text-slate-300 hover:text-teal-700 dark:hover:text-teal-300 hover:underline cursor-pointer"
+                >
+                  {allSelected ? 'Select none' : 'Select all'}
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="flex items-center gap-3">
+              <span className="text-xs font-mono text-slate-400">
+                {completedToday}/{dueToday.length} completed
+              </span>
+              {canStartSelecting && (
+                <button
+                  id="btn-select-doses"
+                  type="button"
+                  onClick={startSelecting}
+                  title="Select several doses to log together at one injection site"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-teal-500 text-slate-700 dark:text-slate-200 text-xs font-semibold transition-colors cursor-pointer"
+                >
+                  <ListChecks className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
+                  Select doses
+                </button>
+              )}
+            </div>
+          )}
         </div>
+        {selecting && (
+          <p className="-mt-2 mb-4 text-xs text-slate-500 dark:text-slate-400">
+            Tick the doses you&apos;re taking now. They&apos;ll be logged together at one injection site.
+          </p>
+        )}
 
         {checklist.length === 0 ? (
           <div className="py-8 text-center text-sm text-slate-500 dark:text-slate-400">
@@ -305,16 +444,30 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               const deferredUntil =
                 item.adjustment?.deferredUntil ? new Date(item.adjustment.deferredUntil) : null;
               const deferralDue = isDeferred && deferredUntil !== null && deferredUntil <= today;
-              const slotKey = `${item.protocol.id}|${item.scheduledDateKey}|${item.slotIndex}`;
+              const slotKey = slotKeyOf(item);
               const slotLabel = slotLabelFor(item);
+              const selectable = selecting && isChecklistItemDue(item);
+              const checked = selectable && selectedKeys.has(slotKey);
+              const RowTag = selectable ? 'label' : 'div';
               return (
-                <div
+                <RowTag
                   key={slotKey}
                   data-slot-key={slotKey}
                   data-slot-status={item.deferredAway ? 'deferred-away' : status}
-                  className="py-3.5 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  className={`py-3.5 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                    selectable ? 'cursor-pointer' : ''
+                  } ${selecting && !selectable ? 'opacity-50' : ''}`}
                 >
                   <div className={`flex items-start gap-3 ${isMuted ? 'opacity-70' : ''}`}>
+                    {selectable ? (
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleKey(slotKey)}
+                        aria-label={`Select ${item.protocol.name} ${slotLabel}`}
+                        className="mt-0.5 w-5 h-5 rounded accent-teal-600 cursor-pointer shrink-0"
+                      />
+                    ) : (
                     <div
                       className={`mt-0.5 w-5 h-5 rounded-full flex items-center justify-center shrink-0 ${
                         isDone
@@ -330,6 +483,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       {isSkipped && <SkipForward className="w-3 h-3" />}
                       {isDeferred && <Clock className="w-3 h-3" />}
                     </div>
+                    )}
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
                         <span
@@ -390,7 +544,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                               {deferredUntil && formatRelativeDayTime(deferredUntil, today)}
                             </span>
                           )}
-                          {item.adjustment && (
+                          {item.adjustment && !selecting && (
                             <>
                               <span>·</span>
                               <button
@@ -422,7 +576,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 text-xs font-semibold self-start sm:self-auto">
                       <SkipForward className="w-3.5 h-3.5" /> Skipped
                     </span>
-                  ) : (
+                  ) : selecting ? null : (
                     <div className="flex items-center gap-2 self-start sm:self-auto">
                       <button
                         type="button"
@@ -459,12 +613,135 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       )}
                     </div>
                   )}
-                </div>
+                </RowTag>
               );
             })}
           </div>
         )}
+
+        {selecting && (
+          <div className="mt-4 pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
+            {extraProtocols.map((p) => {
+              const key = extraKeyOf(p.id);
+              return (
+                <div
+                  key={key}
+                  data-extra-protocol={p.id}
+                  className="flex items-center justify-between gap-3"
+                >
+                  <label className="flex items-start gap-3 cursor-pointer min-w-0">
+                    <input
+                      type="checkbox"
+                      checked={selectedKeys.has(key)}
+                      onChange={() => toggleKey(key)}
+                      aria-label={`Select extra ${p.name} dose`}
+                      className="mt-0.5 w-5 h-5 rounded accent-teal-600 cursor-pointer shrink-0"
+                    />
+                    <span className="flex flex-wrap items-center gap-2 min-w-0">
+                    <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      {p.name}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-md bg-violet-50 dark:bg-violet-950/50 text-[11px] font-medium text-violet-700 dark:text-violet-300 shrink-0">
+                      Extra dose
+                    </span>
+                    <span className="px-2 py-0.5 rounded-md bg-teal-50 dark:bg-teal-950/50 font-mono text-[11px] font-semibold text-teal-700 dark:text-teal-300 shrink-0">
+                      {p.doseAmount} {p.doseUnit} · {formatNumber(p.syringeUnits, 1)} IU
+                    </span>
+                    </span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => removeExtraDose(p.id)}
+                    aria-label={`Remove extra ${p.name} dose`}
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer shrink-0"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              );
+            })}
+
+            {availableExtras.length > 0 && (
+              <div className="space-y-2">
+                <button
+                  id="btn-add-extra-dose"
+                  type="button"
+                  onClick={() => setExtraMenuOpen((open) => !open)}
+                  aria-expanded={extraMenuOpen}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-700 dark:text-teal-300 hover:underline cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" /> Add extra dose
+                </button>
+                {extraMenuOpen && (
+                  <div
+                    role="group"
+                    aria-label="Add an unscheduled dose"
+                    className="flex flex-wrap gap-2"
+                  >
+                    {availableExtras.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => addExtraDose(p.id)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:border-teal-500 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer"
+                      >
+                        <span className="w-2 h-2 rounded-full" style={{ backgroundColor: p.color }} />
+                        {p.name}
+                        <span className="font-mono text-slate-400">
+                          {p.doseAmount} {p.doseUnit}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </section>
+
+      {/* Floating action bar while selecting doses */}
+      {selecting && (
+        <div className="fixed inset-x-0 bottom-[4.5rem] md:bottom-6 z-40 px-4 pointer-events-none">
+          <div
+            role="region"
+            aria-label="Selected doses"
+            className="pointer-events-auto mx-auto max-w-lg flex items-center justify-between gap-3 rounded-2xl bg-slate-900 dark:bg-slate-800 border border-slate-800 dark:border-slate-700 text-white shadow-xl px-4 py-3"
+          >
+            <span className="text-sm font-semibold whitespace-nowrap">
+              {selectedCount} selected
+            </span>
+            <div className="flex items-center gap-1.5 sm:gap-2">
+              <button
+                id="btn-cancel-select"
+                type="button"
+                onClick={stopSelecting}
+                className="px-2.5 sm:px-3 py-2 rounded-xl text-sm font-semibold text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer whitespace-nowrap"
+              >
+                Cancel
+              </button>
+              <button
+                id="btn-review-batch"
+                type="button"
+                onClick={openBatchSheet}
+                disabled={selectedCount === 0}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-500 hover:bg-teal-400 disabled:bg-slate-600 disabled:text-slate-300 text-slate-950 text-sm font-semibold whitespace-nowrap cursor-pointer disabled:cursor-not-allowed"
+              >
+                <Syringe className="w-4 h-4" />
+                Log {selectedCount} {selectedCount === 1 ? 'dose' : 'doses'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <BatchLogSheet
+        items={sheetItems}
+        logs={logs}
+        disabledSites={disabledSites}
+        onBack={() => setSheetItems(null)}
+        onConfirm={handleConfirmBatch}
+      />
 
       {/* Active Protocols Grid */}
       <section className="space-y-3">

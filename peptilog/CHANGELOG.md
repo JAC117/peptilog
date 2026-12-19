@@ -2,8 +2,9 @@
 
 ## 2.2.0
 
-- **Log Multiple** now logs every selected dose at **one shared injection site** instead of a separate auto-rotated site per dose. A single site picker (dropdown plus Front/Back **Body Map**) replaces the per-dose pickers and the **Auto-Rotate Sites** button.
-- The shared site defaults to the least recently used zone that suits every selected dose's route, and follows the selection until a site is picked by hand (**Use recommended** switches back). Zones that don't suit a selected route are unavailable in the list; choosing one on the Body Map blocks logging with an explanation.
+- **Log several doses straight from Today's Doses.** The separate **Log Multiple** button and modal are replaced by **Select doses** on the checklist: every dose still due today starts ticked, rows toggle with a tap, and a bar at the bottom shows **N selected · Cancel · Log N doses**. **Add extra dose** adds an unscheduled dose of any active protocol (never preticked), replacing the old "Ad-hoc Dose" rows.
+- **Log N doses** opens a short confirm sheet: the chosen doses (with **Change dose** for per-dose amounts), **one shared injection site** for all of them, the administration time, and shared notes. **Back** returns to the checklist with the selection kept.
+- The shared site defaults to the least recently used zone that suits every selected dose's route and follows the selection until a site is picked by hand (**Use recommended** switches back). Zones that don't suit a selected route are unavailable in the list; choosing one on the Body Map blocks logging with an explanation.
 
 ## 2.1.0
 

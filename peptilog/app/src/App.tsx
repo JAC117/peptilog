@@ -33,7 +33,7 @@ import {
   type ImportedData,
   type StorageMode,
 } from './utils/storage';
-import { BatchLogModal, type BatchLogEntry } from './components/BatchLogModal';
+import type { BatchLogEntry } from './components/BatchLogSheet';
 import { BodyMap } from './components/BodyMap';
 import { CalculatorView } from './components/CalculatorView';
 import { DashboardView } from './components/DashboardView';
@@ -101,7 +101,6 @@ export function App() {
   const [inventoryModalOpen, setInventoryModalOpen] = useState(false);
   const [editingInventoryItem, setEditingInventoryItem] = useState<InventoryItem | null>(null);
 
-  const [batchLogModalOpen, setBatchLogModalOpen] = useState(false);
 
   const [logModalTarget, setLogModalTarget] = useState<{
     protocol: Protocol;
@@ -830,7 +829,7 @@ export function App() {
             }
             onOpenSkipDialog={setSkipTarget}
             onUndoDoseAdjustment={handleUndoDoseAdjustment}
-            onOpenBatchLog={() => setBatchLogModalOpen(true)}
+            onConfirmBatch={handleConfirmBatchLog}
             onNavigateToSites={() => setActiveTab('sites')}
           />
         )}
@@ -947,16 +946,6 @@ export function App() {
         logs={activeUser.logs}
         disabledSites={activeUser.disabledSites}
         onConfirm={handleConfirmLogDose}
-      />
-
-      <BatchLogModal
-        isOpen={batchLogModalOpen}
-        onClose={() => setBatchLogModalOpen(false)}
-        protocols={activeUser.protocols}
-        logs={activeUser.logs}
-        doseAdjustments={activeUser.doseAdjustments}
-        disabledSites={activeUser.disabledSites}
-        onConfirmBatch={handleConfirmBatchLog}
       />
 
       <SkipDoseModal

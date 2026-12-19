@@ -1,87 +1,179 @@
-import { expect, test } from '@playwright/test';
-import { andWaitForSave, futureDay, openDevice, serverState } from './helpers';
+import { expect, test, type Page } from '@playwright/test';
+import {
+  andWaitForSave,
+  closeDevices,
+  freshDayOffset,
+  futureDay,
+  openDevice,
+  putServerUsers,
+  seededServerState,
+  serverState,
+  startSelecting,
+} from './helpers';
 
 /**
- * Log Multiple puts every selected dose at one shared injection site.
- * Each test pins the browser clock to its own future day so its doses start out pending.
+ * Logging several doses together: pick them on the Today's Doses checklist, then confirm one
+ * shared injection site, time and notes. Each test pins the browser clock to its own future
+ * day so its doses start out pending.
  */
 
-test('Log Multiple logs every selected dose at the one chosen site', async ({ browser }) => {
-  const page = await openDevice(browser, futureDay(50, 9));
+test.afterEach(closeDevices);
+
+const dueCheckboxes = (page: Page) => page.locator('label[data-slot-key] input[type=checkbox]');
+const reviewButton = (page: Page) => page.locator('#btn-review-batch');
+
+async function logsWithNote(page: Page, note: string) {
+  return (await serverState(page)).users.flatMap((u) => u.logs).filter((l) => l.notes === note);
+}
+
+test('Select ticks every due dose; the ticked ones are logged at one site, the rest stay pending', async ({
+  browser,
+}) => {
+  const page = await openDevice(browser, futureDay(freshDayOffset(), 9));
   const note = `same-site-${Date.now()}`;
 
-  await page.locator('#btn-batch-log').click();
-  const selected = await page.locator('form input[type=checkbox]:checked').count();
-  expect(selected).toBeGreaterThanOrEqual(2);
+  await startSelecting(page);
+  const due = await dueCheckboxes(page).count();
+  expect(due).toBeGreaterThanOrEqual(2);
+  await expect(dueCheckboxes(page)).toHaveCount(due);
+  for (const box of await dueCheckboxes(page).all()) await expect(box).toBeChecked();
+  await expect(reviewButton(page)).toHaveText(`Log ${due} doses`);
 
-  await page.locator('#batch-site').selectOption('glute-r');
-  await expect(page.getByText(`Injection Site (all ${selected} doses)`)).toBeVisible();
-  await page.locator('#batch-notes').fill(note);
-  await andWaitForSave(page, () => page.locator('#btn-confirm-batch-log').click());
+  // Untick the last due dose by clicking its row
+  const lastRow = page.locator('label[data-slot-key]').last();
+  const skippedKey = await lastRow.getAttribute('data-slot-key');
+  await lastRow.locator('input[type=checkbox]').uncheck();
+  const logged = due - 1;
+  await expect(reviewButton(page)).toHaveText(`Log ${logged} ${logged === 1 ? 'dose' : 'doses'}`);
 
-  const logs = (await serverState(page)).users.flatMap((u) => u.logs).filter((l) => l.notes === note);
-  expect(logs).toHaveLength(selected);
+  await reviewButton(page).click();
+  const sheet = page.getByRole('dialog');
+  await expect(sheet.locator('[data-batch-item]')).toHaveCount(logged);
+  await sheet.locator('#batch-site').selectOption('glute-r');
+  await sheet.locator('#batch-notes').fill(note);
+  await andWaitForSave(page, () => sheet.locator('#btn-confirm-batch-log').click());
+
+  await expect(sheet).toBeHidden();
+  await expect(page.locator('#btn-select-doses')).toBeVisible();
+  await expect(page.locator(`[data-slot-key="${skippedKey}"]`)).toHaveAttribute(
+    'data-slot-status',
+    'pending'
+  );
+  const logs = await logsWithNote(page, note);
+  expect(logs).toHaveLength(logged);
   expect(new Set(logs.map((l) => l.siteId))).toEqual(new Set(['glute-r']));
 });
 
+test('Back keeps the selection; Cancel and Escape leave select mode without logging', async ({
+  browser,
+}) => {
+  const page = await openDevice(browser, futureDay(freshDayOffset(), 9));
+  const before = (await serverState(page)).users.flatMap((u) => u.logs).length;
+
+  await startSelecting(page);
+  await page.locator('label[data-slot-key]').first().locator('input[type=checkbox]').uncheck();
+  const label = await reviewButton(page).innerText();
+
+  await reviewButton(page).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(page.getByRole('dialog')).toBeHidden();
+  await expect(reviewButton(page)).toHaveText(label);
+  await expect(page.locator('label[data-slot-key]').first().locator('input')).not.toBeChecked();
+
+  await page.locator('#btn-cancel-select').click();
+  await expect(page.getByRole('region', { name: 'Selected doses' })).toBeHidden();
+  await expect(page.locator('#btn-select-doses')).toBeVisible();
+
+  await startSelecting(page);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('region', { name: 'Selected doses' })).toBeHidden();
+
+  expect((await serverState(page)).users.flatMap((u) => u.logs)).toHaveLength(before);
+});
+
+test('extra doses come from "Add extra dose", are never preticked, and log without a slot', async ({
+  browser,
+}) => {
+  const page = await openDevice(browser, futureDay(freshDayOffset(), 9));
+  const note = `extra-${Date.now()}`;
+
+  await startSelecting(page);
+  await expect(page.locator('[data-extra-protocol]')).toHaveCount(0);
+  await page.locator('#btn-select-all').click(); // "Select none"
+  await expect(reviewButton(page)).toBeDisabled();
+
+  await page.locator('#btn-add-extra-dose').click();
+  const menu = page.getByRole('group', { name: 'Add an unscheduled dose' });
+  await menu.getByRole('button').first().click();
+  const extraRow = page.locator('[data-extra-protocol]');
+  await expect(extraRow).toHaveCount(1);
+  await expect(extraRow.locator('input[type=checkbox]')).toBeChecked();
+  const protocolId = await extraRow.getAttribute('data-extra-protocol');
+  await expect(reviewButton(page)).toHaveText('Log 1 dose');
+
+  await reviewButton(page).click();
+  const sheet = page.getByRole('dialog');
+  await expect(sheet.locator('[data-batch-item]')).toContainText('Extra dose');
+  await sheet.locator('#batch-notes').fill(note);
+  await andWaitForSave(page, () => sheet.locator('#btn-confirm-batch-log').click());
+
+  const [log] = await logsWithNote(page, note);
+  expect(log.protocolId).toBe(protocolId);
+  expect(log.slotIndex).toBeUndefined();
+});
+
 test('a mixed SubQ + IM batch only allows a site that suits both routes', async ({ browser }) => {
-  const page = await openDevice(browser, futureDay(60, 9));
+  // Another device adds an IM protocol (its own, so no shared sample protocol is changed)
+  const state = await seededServerState(browser);
+  const users = structuredClone(state.users);
+  const template = users[0].protocols.find((p) => p.active && p.route === 'SubQ');
+  expect(template).toBeTruthy();
+  const imProtocol = {
+    ...template!,
+    id: `e2e-im-${Date.now()}-${Math.floor(Math.random() * 1e6)}`,
+    name: `IM Test ${Math.floor(Math.random() * 1e6)}`,
+    route: 'IM' as const,
+  };
+  users[0].protocols.push(imProtocol);
+  await putServerUsers(browser, users, state.revision);
 
-  // Switch the last active SubQ protocol to IM on the server, then reload to pick it up
-  const original = await serverState(page);
-  const users = structuredClone(original.users);
-  const subq = users[0].protocols.filter((p) => p.active && p.route === 'SubQ');
-  expect(subq.length).toBeGreaterThanOrEqual(2);
-  const target = subq[subq.length - 1];
-  target.route = 'IM';
-  const put = await page.request.put('./api/state', {
-    data: { users, baseRevision: original.revision },
-  });
-  expect(put.ok()).toBe(true);
+  const page = await openDevice(browser, futureDay(freshDayOffset(), 9));
 
-  try {
-    const hydrated = page.waitForResponse((r) => r.url().endsWith('/api/state') && r.ok());
-    await page.reload();
-    await hydrated;
+  // One SubQ dose from the checklist plus an extra dose of the IM protocol
+  await startSelecting(page);
+  await page.locator('#btn-select-all').click(); // "Select none"
+  await page
+    .locator('label[data-slot-key]')
+    .filter({ hasText: 'SubQ' })
+    .first()
+    .locator('input[type=checkbox]')
+    .check();
+  await page.locator('#btn-add-extra-dose').click();
+  await page
+    .getByRole('group', { name: 'Add an unscheduled dose' })
+    .getByRole('button', { name: new RegExp(imProtocol.name) })
+    .click();
+  await reviewButton(page).click();
+  const sheet = page.getByRole('dialog');
 
-    await page.locator('#btn-batch-log').click();
-    // Make sure the IM protocol is part of the batch alongside the SubQ doses
-    const imCheckbox = page
-      .locator('form label')
-      .filter({ hasText: target.name })
-      .first()
-      .locator('input[type=checkbox]');
-    await imCheckbox.check();
-    await expect(
-      page.locator('form label').filter({ hasText: 'SubQ' }).locator('input[type=checkbox]:checked')
-    ).not.toHaveCount(0);
+  // The default recommendation suits both routes, and abdomen sites are unavailable
+  await expect(sheet.locator('#batch-site')).not.toHaveValue(/^abd-/);
+  await expect(sheet.locator('#batch-site option[value="abd-lu"]')).toBeDisabled();
 
-    // The default recommendation suits both routes, and abdomen sites are unavailable
-    await expect(page.locator('#batch-site')).not.toHaveValue(/^abd-/);
-    await expect(page.locator('#batch-site option[value="abd-lu"]')).toBeDisabled();
+  // Picking an abdomen zone on the body map blocks logging with an explanation
+  await sheet.locator('#btn-batch-site-map').click();
+  // The map opens on the side of the current site (glutes are on the back)
+  await sheet.getByRole('button', { name: 'Front', exact: true }).click();
+  await sheet
+    .locator('svg rect', { has: page.locator('title', { hasText: 'Left Upper Abdomen' }) })
+    .click();
+  await expect(sheet.getByRole('alert')).toContainText(
+    "Left Upper Abdomen can't be used for IM doses"
+  );
+  await expect(sheet.locator('#btn-confirm-batch-log')).toBeDisabled();
 
-    // Picking an abdomen zone on the body map blocks logging with an explanation
-    await page.locator('#btn-batch-site-map').click();
-    await page
-      .locator('svg rect', { has: page.locator('title', { hasText: 'Left Upper Abdomen' }) })
-      .click();
-    await expect(page.getByRole('alert')).toContainText(
-      "Left Upper Abdomen can't be used for IM doses"
-    );
-    await expect(page.locator('#btn-confirm-batch-log')).toBeDisabled();
-
-    // Going back to the recommendation unblocks it
-    await page.getByRole('button', { name: /Use recommended/ }).click();
-    await expect(page.getByRole('alert')).toHaveCount(0);
-    await expect(page.locator('#btn-confirm-batch-log')).toBeEnabled();
-  } finally {
-    // Restore the protocol's route for other tests sharing this server
-    const latest = await serverState(page);
-    const restored = structuredClone(latest.users);
-    const p = restored[0].protocols.find((x) => x.id === target.id);
-    if (p) p.route = 'SubQ';
-    await page.request.put('./api/state', {
-      data: { users: restored, baseRevision: latest.revision },
-    });
-  }
+  // Going back to the recommendation unblocks it
+  await sheet.getByRole('button', { name: /Use recommended/ }).click();
+  await expect(sheet.getByRole('alert')).toHaveCount(0);
+  await expect(sheet.locator('#btn-confirm-batch-log')).toBeEnabled();
 });

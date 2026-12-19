@@ -1,10 +1,20 @@
 import { expect, test, type Page } from '@playwright/test';
-import { andWaitForSave, futureDay, openDevice, serverState, toLocalDateKey } from './helpers';
+import {
+  andWaitForSave,
+  closeDevices,
+  freshDayOffset,
+  futureDay,
+  openDevice,
+  serverState,
+  toLocalDateKey,
+} from './helpers';
 
 /**
  * Skip / defer from the dashboard's Today's Doses checklist, saved to the real add-on server.
  * Each test pins the browser clock to its own future day so its doses start out pending.
  */
+
+test.afterEach(closeDevices);
 
 async function firstPendingRow(page: Page) {
   const row = page.locator('[data-slot-status="pending"]').first();
@@ -22,7 +32,7 @@ async function adjustmentOnServer(page: Page, slotKey: string) {
 test('Skip opens a dialog to defer or skip; skipping records the reason and can be undone', async ({
   browser,
 }) => {
-  const page = await openDevice(browser, futureDay(30, 10));
+  const page = await openDevice(browser, futureDay(freshDayOffset(), 10));
   const { row, slotKey, byKey } = await firstPendingRow(page);
 
   // The dialog offers both choices, and Escape dismisses it without changes
@@ -58,7 +68,8 @@ test('Skip opens a dialog to defer or skip; skipping records the reason and can 
 test('deferring to tomorrow moves the dose to the next day, where logging it credits the original day', async ({
   browser,
 }) => {
-  const day = futureDay(40, 10);
+  const offset = freshDayOffset();
+  const day = futureDay(offset, 10);
   const dayKey = toLocalDateKey(day);
   const page = await openDevice(browser, day);
   const { row, slotKey, byKey } = await firstPendingRow(page);
@@ -73,10 +84,10 @@ test('deferring to tomorrow moves the dose to the next day, where logging it cre
   await expect(byKey).toContainText('Deferred to Tomorrow');
   const deferral = await adjustmentOnServer(page, slotKey);
   expect(deferral?.kind).toBe('deferred');
-  expect(toLocalDateKey(new Date(deferral!.deferredUntil!))).toBe(toLocalDateKey(futureDay(41, 0)));
+  expect(toLocalDateKey(new Date(deferral!.deferredUntil!))).toBe(toLocalDateKey(futureDay(offset + 1, 0)));
 
   // Next morning: the deferred dose is on the checklist, labelled as carried over
-  await page.clock.setSystemTime(futureDay(41, 9));
+  await page.clock.setSystemTime(futureDay(offset + 1, 9));
   const rehydrated = page.waitForResponse((r) => r.url().endsWith('/api/state') && r.ok());
   await page.reload();
   await rehydrated;
