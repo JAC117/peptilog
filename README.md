@@ -77,6 +77,8 @@ persist_on_server: true
 ### Backups & Updating the Add-on
 
 - **Automatic Backups:** With `persist_on_server: true`, `/data/peptilog-state.json` is automatically captured whenever Home Assistant creates a full or partial backup of the PepiLog add-on.
+- **Crash-Safe Storage:** Each save is flushed to disk before it replaces the previous file, and the previous good copy is kept as `/data/peptilog-state.json.bak`. If the state file is ever damaged (for example by a power cut), it is moved aside as `peptilog-state.json.corrupt-<timestamp>` and the backup is restored automatically.
+- **Offline Changes:** If a save can't reach Home Assistant, PepiLog keeps the change on the device, shows a **Not synced** banner, and retries automatically (and when the app is reopened or the device comes back online), merging with changes made on other devices.
 - **Manual Backups:** You can also export a full multi-user JSON backup or per-user CSV log directly from the **Data** modal inside the app.
 - **Syncing App Changes into the Add-on:** After modifying source files in the root `src/` directory, run:
   ```bash

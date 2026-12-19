@@ -13,11 +13,19 @@ export function parseLocalDateKey(dateKey: string): Date {
   return new Date(y, (m || 1) - 1, d || 1);
 }
 
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+function dateKeyToUtcDay(dateKey: string): number {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  return Date.UTC(y, (m || 1) - 1, d || 1);
+}
+
+/**
+ * Whole calendar days from startKey to endKey (YYYY-MM-DD). Counted on UTC dates so a 23- or
+ * 25-hour local day at a daylight-saving change can't make the count off by one.
+ */
 export function daysBetweenDateKeys(startKey: string, endKey: string): number {
-  const start = parseLocalDateKey(startKey);
-  const end = parseLocalDateKey(endKey);
-  const diffMs = end.getTime() - start.getTime();
-  return Math.floor(diffMs / (1000 * 60 * 60 * 24));
+  return Math.round((dateKeyToUtcDay(endKey) - dateKeyToUtcDay(startKey)) / MS_PER_DAY);
 }
 
 /**

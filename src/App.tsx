@@ -3,8 +3,10 @@ import {
   Activity,
   Calculator,
   CalendarDays,
+  CloudOff,
   Lock,
   Moon,
+  RefreshCw,
   Settings,
   Snowflake,
   Sparkles,
@@ -28,7 +30,9 @@ import {
   checkAddonHealth,
   fetchRemoteUsers,
   loadAppState,
+  loadSyncBase,
   saveAppState,
+  saveSyncBase,
   saveRemoteUsers,
   type ImportedData,
   type StorageMode,
@@ -47,6 +51,8 @@ import { SkipDoseModal, type SkipDoseTarget } from './components/SkipDoseModal';
 import { UserSwitcher } from './components/UserSwitcher';
 
 const MAX_CONFLICT_RETRIES = 3;
+/** Delays between retries of a failed sync; the last one repeats. */
+const SYNC_RETRY_DELAYS_MS = [2000, 5000, 15000, 30000, 60000];
 
 /** Records which scheduled day a deferred dose fulfils when it is logged on a different day. */
 function scheduledDateKeyField(
@@ -115,17 +121,55 @@ export function App() {
   const activeUser: UserProfile =
     state.users.find((u) => u.id === state.activeUserId) ?? state.users[0];
 
-  const applyRemoteUsers = React.useCallback((remoteUsers: UserProfile[], revision: number) => {
+  // Sync with the Home Assistant add-on. syncFailures counts consecutive failed attempts;
+  // while it is above zero the app retries with backoff and shows a "not synced" banner.
+  const [syncFailures, setSyncFailures] = useState(0);
+
+  /** Records that this device and the server agree on these users at this revision. */
+  const markSynced = React.useCallback((revision: number, usersJson: string) => {
     remoteRevisionRef.current = revision;
-    lastSyncedUsersJsonRef.current = JSON.stringify(remoteUsers);
-    setState((prev) => ({
-      ...prev,
-      users: remoteUsers,
-      activeUserId: remoteUsers.some((u) => u.id === prev.activeUserId)
-        ? prev.activeUserId
-        : remoteUsers[0].id,
-    }));
+    lastSyncedUsersJsonRef.current = usersJson;
+    saveSyncBase({ revision, usersJson });
   }, []);
+
+  const applyRemoteUsers = React.useCallback(
+    (remoteUsers: UserProfile[], revision: number) => {
+      markSynced(revision, JSON.stringify(remoteUsers));
+      setState((prev) => ({
+        ...prev,
+        users: remoteUsers,
+        activeUserId: remoteUsers.some((u) => u.id === prev.activeUserId)
+          ? prev.activeUserId
+          : remoteUsers[0].id,
+      }));
+    },
+    [markSynced]
+  );
+
+  /**
+   * Re-applies this device's changes since `base` on top of a newer server copy (a three-way
+   * merge) instead of discarding them. The merged result is saved by the next flush.
+   */
+  const mergeOntoRemote = React.useCallback(
+    (base: UserProfile[], remoteUsers: UserProfile[], revision: number) => {
+      const localNow = usersRef.current;
+      const merged = mergeUsersThreeWay(base, localNow, remoteUsers);
+      markSynced(revision, JSON.stringify(remoteUsers));
+      usersRef.current = merged;
+      setState((prev) => {
+        const users =
+          prev.users === localNow ? merged : mergeUsersThreeWay(base, prev.users, remoteUsers);
+        return {
+          ...prev,
+          users,
+          activeUserId: users.some((u) => u.id === prev.activeUserId)
+            ? prev.activeUserId
+            : users[0].id,
+        };
+      });
+    },
+    [markSynced]
+  );
 
   const flushRemoteSave = React.useCallback(async () => {
     if (!remoteEnabledRef.current) return;
@@ -142,6 +186,7 @@ export function App() {
         const snapshotJson = JSON.stringify(snapshotUsers);
         if (snapshotJson === lastSyncedUsersJsonRef.current) {
           syncPendingRef.current = false;
+          setSyncFailures(0);
           break;
         }
 
@@ -149,8 +194,8 @@ export function App() {
         const result = await saveRemoteUsers(snapshotUsers, remoteRevisionRef.current);
 
         if (result.status === 'ok') {
-          remoteRevisionRef.current = result.revision;
-          lastSyncedUsersJsonRef.current = snapshotJson;
+          markSynced(result.revision, snapshotJson);
+          setSyncFailures(0);
           if (!syncPendingRef.current && JSON.stringify(usersRef.current) === snapshotJson) {
             break;
           }
@@ -158,34 +203,60 @@ export function App() {
           // Another device saved first: re-apply this device's changes on top of the
           // newer server copy instead of discarding them, then save the merged result.
           conflictRetries += 1;
-          const base = parseSyncedUsers(lastSyncedUsersJsonRef.current);
-          const localAtConflict = usersRef.current;
-          const merged = mergeUsersThreeWay(base, localAtConflict, result.users);
-          remoteRevisionRef.current = result.revision;
-          lastSyncedUsersJsonRef.current = JSON.stringify(result.users);
-          usersRef.current = merged;
-          setState((prev) => {
-            const users =
-              prev.users === localAtConflict
-                ? merged
-                : mergeUsersThreeWay(base, prev.users, result.users);
-            return {
-              ...prev,
-              users,
-              activeUserId: users.some((u) => u.id === prev.activeUserId)
-                ? prev.activeUserId
-                : users[0].id,
-            };
-          });
+          mergeOntoRemote(
+            parseSyncedUsers(lastSyncedUsersJsonRef.current),
+            result.users,
+            result.revision
+          );
           if (conflictRetries >= MAX_CONFLICT_RETRIES) break;
         } else {
+          // Network error or server error: keep the changes locally and retry with backoff
+          setSyncFailures((n) => n + 1);
           break;
         }
       }
     } finally {
       syncInFlightRef.current = false;
     }
-  }, []);
+  }, [markSynced, mergeOntoRemote]);
+
+  /** Loads the server copy and reconciles it with this device's state. */
+  const hydrateFromRemote = React.useCallback(
+    async (isCancelled: () => boolean = () => false) => {
+      const remote = await fetchRemoteUsers();
+      if (isCancelled()) return;
+      if (remote.status === 'unavailable') {
+        setSyncFailures((n) => n + 1);
+        return;
+      }
+      remoteEnabledRef.current = true;
+      if (remote.status === 'empty') {
+        remoteRevisionRef.current = 0;
+        void flushRemoteSave();
+        return;
+      }
+
+      const base = loadSyncBase();
+      if (base && JSON.stringify(usersRef.current) !== base.usersJson) {
+        // This device has changes the server never received (a save that failed before the
+        // app was closed, or edits made while it was loading): keep them.
+        if (remote.revision === base.revision) {
+          markSynced(remote.revision, JSON.stringify(remote.users));
+        } else {
+          mergeOntoRemote(parseSyncedUsers(base.usersJson), remote.users, remote.revision);
+        }
+        void flushRemoteSave();
+      } else {
+        applyRemoteUsers(remote.users, remote.revision);
+        setSyncFailures(0);
+      }
+    },
+    [applyRemoteUsers, flushRemoteSave, markSynced, mergeOntoRemote]
+  );
+
+  const retrySyncNow = React.useCallback(() => {
+    void (remoteEnabledRef.current ? flushRemoteSave() : hydrateFromRemote());
+  }, [flushRemoteSave, hydrateFromRemote]);
 
   // Detect Home Assistant add-on backend and hydrate/seed persistent /data storage
   useEffect(() => {
@@ -202,27 +273,35 @@ export function App() {
         return;
       }
       setStorageMode('ha-server');
-      const remote = await fetchRemoteUsers();
-      if (cancelled) return;
-      if (remote.status === 'ok') {
-        remoteEnabledRef.current = true;
-        applyRemoteUsers(remote.users, remote.revision);
-      } else if (remote.status === 'empty') {
-        remoteEnabledRef.current = true;
-        remoteRevisionRef.current = 0;
-        void flushRemoteSave();
-      }
+      await hydrateFromRemote(() => cancelled);
     })();
     return () => {
       cancelled = true;
     };
-  }, [applyRemoteUsers, flushRemoteSave]);
+  }, [hydrateFromRemote]);
 
-  // Refresh user profiles when returning to this tab/device so stale tabs don't clobber new doses
+  // Retry failed syncs with backoff until one succeeds
   useEffect(() => {
+    if (storageMode !== 'ha-server' || syncFailures === 0) return;
+    const delay = SYNC_RETRY_DELAYS_MS[Math.min(syncFailures, SYNC_RETRY_DELAYS_MS.length) - 1];
+    const timer = window.setTimeout(retrySyncNow, delay);
+    return () => window.clearTimeout(timer);
+  }, [storageMode, syncFailures, retrySyncNow]);
+
+  // When returning to this tab/device (or coming back online): push changes that haven't
+  // reached the server yet, otherwise pull newer changes so stale tabs don't clobber new doses
+  useEffect(() => {
+    if (storageMode !== 'ha-server') return;
     const refreshFromRemote = async () => {
-      if (!remoteEnabledRef.current || syncInFlightRef.current) return;
-      if (JSON.stringify(usersRef.current) !== lastSyncedUsersJsonRef.current) return;
+      if (!remoteEnabledRef.current) {
+        void hydrateFromRemote();
+        return;
+      }
+      if (syncInFlightRef.current) return;
+      if (JSON.stringify(usersRef.current) !== lastSyncedUsersJsonRef.current) {
+        void flushRemoteSave();
+        return;
+      }
       const remote = await fetchRemoteUsers();
       if (remote.status === 'ok' && remote.revision !== remoteRevisionRef.current) {
         applyRemoteUsers(remote.users, remote.revision);
@@ -234,12 +313,14 @@ export function App() {
       }
     };
     window.addEventListener('focus', refreshFromRemote);
+    window.addEventListener('online', refreshFromRemote);
     document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       window.removeEventListener('focus', refreshFromRemote);
+      window.removeEventListener('online', refreshFromRemote);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [applyRemoteUsers]);
+  }, [storageMode, applyRemoteUsers, flushRemoteSave, hydrateFromRemote]);
 
   // Persist full state (including per-device theme & activeUserId) to localStorage and sync dark class
   useEffect(() => {
@@ -804,6 +885,31 @@ export function App() {
         </div>
       )}
 
+      {storageMode === 'ha-server' && syncFailures > 0 && (
+        <div
+          role="status"
+          className="bg-amber-50 dark:bg-amber-950/50 border-b border-amber-200/80 dark:border-amber-800/60"
+        >
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 text-amber-900 dark:text-amber-200">
+              <CloudOff className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+              <span>
+                <strong>Not synced to Home Assistant.</strong> Your changes are saved on this device
+                and will sync automatically when Home Assistant is reachable.
+              </span>
+            </div>
+            <button
+              id="btn-retry-sync"
+              type="button"
+              onClick={retrySyncNow}
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold transition-colors self-start sm:self-auto shrink-0 cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" /> Retry now
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Main Content */}
       <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 pb-24 md:pb-10">
         {activeTab === 'dashboard' && (
@@ -883,7 +989,9 @@ export function App() {
           </p>
           <span className="shrink-0 font-mono">
             {storageMode === 'ha-server'
-              ? 'Synced to Home Assistant (/data)'
+              ? syncFailures > 0
+                ? 'Not synced to Home Assistant yet: retrying'
+                : 'Synced to Home Assistant (/data)'
               : 'Stored locally in browser'}
           </span>
         </div>

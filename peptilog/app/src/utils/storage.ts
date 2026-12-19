@@ -131,6 +131,47 @@ export function saveAppState(state: AppState): void {
 
 export type StorageMode = 'local' | 'ha-server' | 'ha-local';
 
+const SYNC_BASE_KEY = 'peptilog_sync_base_v1';
+
+/**
+ * What this device last agreed with the Home Assistant add-on on: the server revision and
+ * the user profiles at that revision. Kept across reloads so that changes which never reached
+ * the server (a failed save, or edits made while the app was still loading) are merged on the
+ * next launch instead of being replaced by the server's copy.
+ */
+export interface SyncBase {
+  revision: number;
+  usersJson: string;
+}
+
+export function loadSyncBase(): SyncBase | null {
+  try {
+    const raw = localStorage.getItem(SYNC_BASE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SyncBase> | null;
+    if (!parsed || typeof parsed.revision !== 'number' || typeof parsed.usersJson !== 'string') {
+      return null;
+    }
+    return { revision: parsed.revision, usersJson: parsed.usersJson };
+  } catch {
+    return null;
+  }
+}
+
+export function saveSyncBase(base: SyncBase): void {
+  try {
+    localStorage.setItem(SYNC_BASE_KEY, JSON.stringify(base));
+  } catch {
+    // Out of space: drop the base rather than keep a stale one. The next launch then
+    // simply takes the server's copy, as before this feature.
+    try {
+      localStorage.removeItem(SYNC_BASE_KEY);
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
 let addonDownloadSupported = false;
 
 export async function checkAddonHealth(): Promise<{

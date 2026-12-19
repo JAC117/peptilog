@@ -17,7 +17,7 @@ A privacy-first web application for tracking peptide protocols, calculating reco
 
 | Option | Default | Description |
 | --- | --- | --- |
-| `persist_on_server` | `true` | Stores user profiles, protocols, and logs in `/data/peptilog-state.json` so data is included in Home Assistant backups and stays synced across devices. Per-device UI settings (light/dark theme and currently selected profile) remain stored in each browser's `localStorage`. Set to `false` to keep all data strictly in browser `localStorage`. |
+| `persist_on_server` | `true` | Stores user profiles, protocols, and logs in `/data/peptilog-state.json` so data is included in Home Assistant backups and stays synced across devices. Per-device UI settings (light/dark theme and currently selected profile) remain stored in each browser's `localStorage`. Set to `false` to keep all data strictly in browser `localStorage`. Each save is flushed to disk, the previous good copy is kept as `/data/peptilog-state.json.bak`, and a damaged state file is moved aside and restored from that backup automatically. |
 | `ingress_only` | `true` | Restricts requests to Home Assistant Supervisor Ingress (`172.30.32.2`) and local container healthchecks so all access is protected by Home Assistant authentication. |
 
 ## Network Access & Security

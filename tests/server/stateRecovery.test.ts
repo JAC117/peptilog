@@ -1,0 +1,70 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { makeUser } from '../fixtures/factories';
+import { startAddonServer, type RunningServer } from './serverHarness';
+
+let server: RunningServer | undefined;
+afterEach(async () => {
+  await server?.stop();
+  server = undefined;
+});
+
+const stateFile = (s: RunningServer) => path.join(s.dataDir, 'peptilog-state.json');
+const backupFile = (s: RunningServer) => `${stateFile(s)}.bak`;
+const putState = (s: RunningServer, body: unknown) =>
+  fetch(`${s.baseUrl}/api/state`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+
+describe('/api/state durability and recovery', () => {
+  it('keeps the previous good state as a backup on each save', async () => {
+    server = await startAddonServer();
+    await putState(server, { users: [makeUser({ name: 'first' })], baseRevision: 0 });
+    expect(fs.existsSync(backupFile(server))).toBe(false);
+
+    await putState(server, { users: [makeUser({ name: 'second' })], baseRevision: 1 });
+    const backup = JSON.parse(fs.readFileSync(backupFile(server), 'utf-8'));
+    expect(backup).toMatchObject({ revision: 1, users: [{ name: 'first' }] });
+    expect(fs.readdirSync(server.dataDir).filter((f) => f.endsWith('.tmp'))).toEqual([]);
+  });
+
+  it('restores the backup when the state file is damaged, keeping the damaged copy', async () => {
+    server = await startAddonServer();
+    await putState(server, { users: [makeUser({ name: 'first' })], baseRevision: 0 });
+    await putState(server, { users: [makeUser({ name: 'second' })], baseRevision: 1 });
+    fs.writeFileSync(stateFile(server), '{"users": [ {"truncated'); // e.g. a power cut mid-write
+
+    const res = await fetch(`${server.baseUrl}/api/state`);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ revision: 1, users: [{ name: 'first' }] });
+    expect(fs.readdirSync(server.dataDir).some((f) => f.includes('.corrupt-'))).toBe(true);
+
+    // Saving works again, continuing from the restored revision
+    const put = await putState(server, { users: [makeUser({ name: 'third' })], baseRevision: 1 });
+    expect(put.status).toBe(200);
+    expect(((await put.json()) as { revision: number }).revision).toBe(2);
+  });
+
+  it('reads as empty when neither the state nor a backup is usable, so a device can re-save', async () => {
+    server = await startAddonServer();
+    fs.writeFileSync(stateFile(server), 'not json');
+
+    const res = await fetch(`${server.baseUrl}/api/state`);
+    expect(res.status).toBe(404);
+    expect(await res.json()).toMatchObject({ revision: 0 });
+
+    const put = await putState(server, { users: [makeUser()], baseRevision: 0 });
+    expect(put.status).toBe(200);
+    expect((await fetch(`${server.baseUrl}/api/state`)).status).toBe(200);
+  });
+
+  it('treats a state file without a users array as damaged', async () => {
+    server = await startAddonServer();
+    fs.writeFileSync(stateFile(server), JSON.stringify({ revision: 3 }));
+    expect((await fetch(`${server.baseUrl}/api/state`)).status).toBe(404);
+    expect(fs.readdirSync(server.dataDir).some((f) => f.includes('.corrupt-'))).toBe(true);
+  });
+});

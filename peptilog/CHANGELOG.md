@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.2.1
+
+- **Fixed schedules drifting by a day after a daylight-saving change.** From the spring change until autumn, every-other-day and cycling schedules (and vial age, Storage tab day counts, and "Today/Tomorrow/Yesterday" labels) were off by one in time zones with daylight saving; every-other-day also skipped a dose at the spring change and doubled one in autumn. Days are now counted on calendar dates.
+- **Failed saves are no longer lost.** When a save can't reach Home Assistant, the change stays on the device, a **Not synced to Home Assistant** banner appears with **Retry now**, and PepiLog retries automatically (after 2s, 5s, 15s, 30s, then every minute), when the app regains focus, and when the device comes back online.
+- Changes that never reached Home Assistant before the app was closed, and edits made while the app was still loading, are now merged with the server's copy on the next sync instead of being replaced by it.
+- If Home Assistant can't be reached when the app opens, PepiLog keeps trying to connect instead of staying unsynced until reload.
+- The add-on now flushes each save to disk, keeps the previous good state as `peptilog-state.json.bak`, and recovers from a damaged state file automatically (the damaged copy is kept as `peptilog-state.json.corrupt-<timestamp>`). Previously a damaged file made every load and save fail.
+
 ## 2.2.0
 
 - **Log several doses straight from Today's Doses.** The separate **Log Multiple** button and modal are replaced by **Select doses** on the checklist: every dose still due today starts ticked, rows toggle with a tap, and a bar at the bottom shows **N selected · Cancel · Log N doses**. **Add extra dose** adds an unscheduled dose of any active protocol (never preticked), replacing the old "Ad-hoc Dose" rows.

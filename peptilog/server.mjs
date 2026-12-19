@@ -8,6 +8,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_ROOT = path.resolve(process.env.PEPTILOG_DIST_DIR || path.join(__dirname, 'dist'));
 const DATA_DIR = process.env.PEPTILOG_DATA_DIR || '/data';
 const STATE_FILE = path.join(DATA_DIR, 'peptilog-state.json');
+const STATE_BACKUP_FILE = `${STATE_FILE}.bak`;
 const OPTIONS_FILE = path.join(DATA_DIR, 'options.json');
 const PORT = Number(process.env.PORT || 8099);
 const MAX_BODY_BYTES = 10 * 1024 * 1024; // 10 MB
@@ -133,20 +134,72 @@ function readRequestBody(req) {
   });
 }
 
-function readPersistedState() {
-  if (!fs.existsSync(STATE_FILE)) {
-    return null;
-  }
-  const raw = fs.readFileSync(STATE_FILE, 'utf-8');
-  const parsed = JSON.parse(raw);
+/** Reads and validates a saved state file; throws if it is unreadable or malformed. */
+function parseStateFile(file) {
+  const parsed = JSON.parse(fs.readFileSync(file, 'utf-8'));
   if (!parsed || !Array.isArray(parsed.users)) {
-    return null;
+    throw new Error('missing users array');
   }
   return {
     users: parsed.users,
     revision: typeof parsed.revision === 'number' && parsed.revision > 0 ? parsed.revision : 1,
     updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date(0).toISOString(),
   };
+}
+
+/** Writes a file so it survives a power cut: temp file, fsync, rename, then fsync the folder. */
+function writeFileDurably(file, contents) {
+  const tmpFile = `${file}.${process.pid}.${++writeSeq}.tmp`;
+  const fd = fs.openSync(tmpFile, 'w');
+  try {
+    fs.writeFileSync(fd, contents, 'utf-8');
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+  fs.renameSync(tmpFile, file);
+  try {
+    const dirFd = fs.openSync(path.dirname(file), 'r');
+    try {
+      fs.fsyncSync(dirFd);
+    } finally {
+      fs.closeSync(dirFd);
+    }
+  } catch {
+    // Directory fsync isn't supported on every filesystem; the file itself is already synced
+  }
+}
+
+/**
+ * Current saved state, or null when there is none. A damaged state file is moved aside (kept
+ * for manual recovery) and the last good backup is restored; with no usable backup the state
+ * reads as empty, so the next device to connect saves its copy instead of every request failing.
+ */
+function readPersistedState() {
+  if (fs.existsSync(STATE_FILE)) {
+    try {
+      return parseStateFile(STATE_FILE);
+    } catch (err) {
+      const aside = `${STATE_FILE}.corrupt-${Date.now()}`;
+      console.error(`[PepiLog] State file is damaged (${err.message}); moving it to ${aside}`);
+      try {
+        fs.renameSync(STATE_FILE, aside);
+      } catch (renameErr) {
+        console.error('[PepiLog] Could not move the damaged state file:', renameErr.message);
+      }
+    }
+  }
+  if (fs.existsSync(STATE_BACKUP_FILE)) {
+    try {
+      const backup = parseStateFile(STATE_BACKUP_FILE);
+      writeFileDurably(STATE_FILE, JSON.stringify(backup, null, 2));
+      console.warn(`[PepiLog] Restored saved state from backup (revision ${backup.revision})`);
+      return backup;
+    } catch (err) {
+      console.error(`[PepiLog] Backup state file is unusable too (${err.message})`);
+    }
+  }
+  return null;
 }
 
 let writeQueue = Promise.resolve();
@@ -328,7 +381,7 @@ const server = http.createServer(async (req, res) => {
 
       if (req.method === 'GET' || req.method === 'HEAD') {
         try {
-          const current = readPersistedState();
+          const current = await enqueueStateWrite(() => readPersistedState());
           if (!current) {
             sendJson(res, 404, { error: 'No saved state yet', revision: 0 }, req.method);
             return;
@@ -380,9 +433,11 @@ const server = http.createServer(async (req, res) => {
             };
 
             fs.mkdirSync(DATA_DIR, { recursive: true });
-            const tmpFile = `${STATE_FILE}.${process.pid}.${++writeSeq}.tmp`;
-            fs.writeFileSync(tmpFile, JSON.stringify(record, null, 2), 'utf-8');
-            fs.renameSync(tmpFile, STATE_FILE);
+            // Keep the previous good state as a backup before replacing it
+            if (current) {
+              writeFileDurably(STATE_BACKUP_FILE, JSON.stringify(current, null, 2));
+            }
+            writeFileDurably(STATE_FILE, JSON.stringify(record, null, 2));
             return { conflict: false, revision: nextRevision, updatedAt };
           });
 
