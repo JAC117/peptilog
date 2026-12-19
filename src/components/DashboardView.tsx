@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CalendarCheck2,
+  Check,
   CheckCircle2,
   Clock,
   Edit3,
@@ -34,6 +35,31 @@ import {
   type ChecklistItem,
 } from '../utils/schedule';
 import { getRecommendedSite, ZONE_MAP } from '../utils/sites';
+
+/**
+ * A native checkbox drawn as a circle so ticking matches the checklist's status circles:
+ * an empty ring when unticked, a filled teal circle with a check mark when ticked.
+ */
+const CircleCheckbox: React.FC<{
+  checked: boolean;
+  onChange: () => void;
+  label: string;
+}> = ({ checked, onChange, label }) => (
+  <span className="relative mt-0.5 w-5 h-5 shrink-0">
+    <input
+      type="checkbox"
+      checked={checked}
+      onChange={onChange}
+      aria-label={label}
+      className="peer appearance-none block w-5 h-5 rounded-full border-2 border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 checked:bg-teal-600 checked:border-teal-600 dark:checked:bg-teal-500 dark:checked:border-teal-500 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-500"
+    />
+    <Check
+      aria-hidden="true"
+      strokeWidth={3.5}
+      className="pointer-events-none absolute inset-0 m-auto w-3 h-3 text-white opacity-0 peer-checked:opacity-100 transition-opacity"
+    />
+  </span>
+);
 
 interface DashboardViewProps {
   protocols: Protocol[];
@@ -460,12 +486,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 >
                   <div className={`flex items-start gap-3 ${isMuted ? 'opacity-70' : ''}`}>
                     {selectable ? (
-                      <input
-                        type="checkbox"
+                      <CircleCheckbox
                         checked={checked}
                         onChange={() => toggleKey(slotKey)}
-                        aria-label={`Select ${item.protocol.name} ${slotLabel}`}
-                        className="mt-0.5 w-5 h-5 rounded accent-teal-600 cursor-pointer shrink-0"
+                        label={`Select ${item.protocol.name} ${slotLabel}`}
                       />
                     ) : (
                     <div
@@ -630,12 +654,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   className="flex items-center justify-between gap-3"
                 >
                   <label className="flex items-start gap-3 cursor-pointer min-w-0">
-                    <input
-                      type="checkbox"
+                    <CircleCheckbox
                       checked={selectedKeys.has(key)}
                       onChange={() => toggleKey(key)}
-                      aria-label={`Select extra ${p.name} dose`}
-                      className="mt-0.5 w-5 h-5 rounded accent-teal-600 cursor-pointer shrink-0"
+                      label={`Select extra ${p.name} dose`}
                     />
                     <span className="flex flex-wrap items-center gap-2 min-w-0">
                     <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
