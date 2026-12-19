@@ -136,17 +136,28 @@ export function computeZoneStates(
   return result;
 }
 
+/** Whether a zone suits every given route (e.g. a mixed SubQ + IM batch at one site). */
+export function zoneSupportsRoutes(zoneId: InjectionZoneId, routes: Route[]): boolean {
+  const meta = ZONE_MAP[zoneId];
+  return Boolean(meta) && routes.every((r) => meta.routes.includes(r));
+}
+
+/**
+ * Least recently used enabled zone. With `route` (one or several), prefers zones that suit
+ * every route, falling back to any enabled zone when none do.
+ */
 export function getRecommendedSite(
   logs: DoseLog[],
   disabledSites: InjectionZoneId[],
-  route?: Route,
+  route?: Route | Route[],
   now: Date = new Date()
 ): ZoneState | null {
   const states = Object.values(computeZoneStates(logs, disabledSites, now));
   const enabled = states.filter((s) => !s.disabled);
   if (enabled.length === 0) return null;
 
-  const routeFiltered = route ? enabled.filter((s) => s.meta.routes.includes(route)) : enabled;
+  const routes = route === undefined ? [] : Array.isArray(route) ? route : [route];
+  const routeFiltered = enabled.filter((s) => zoneSupportsRoutes(s.meta.id, routes));
   const pool = routeFiltered.length > 0 ? routeFiltered : enabled;
 
   const sorted = [...pool].sort((a, b) => {

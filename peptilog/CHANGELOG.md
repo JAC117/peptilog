@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.2.0
+
+- **Log Multiple** now logs every selected dose at **one shared injection site** instead of a separate auto-rotated site per dose. A single site picker (dropdown plus Front/Back **Body Map**) replaces the per-dose pickers and the **Auto-Rotate Sites** button.
+- The shared site defaults to the least recently used zone that suits every selected dose's route, and follows the selection until a site is picked by hand (**Use recommended** switches back). Zones that don't suit a selected route are unavailable in the list; choosing one on the Body Map blocks logging with an explanation.
+
 ## 2.1.0
 
 - Added **Skip** to each pending dose in **Today's Doses**. It opens a dialog to **defer** the dose (in 1 hour, in 3 hours, this evening, tomorrow, or a custom time up to 7 days ahead) or **skip** it with an optional reason (Feeling unwell, Traveling, Out of supply, Planned break, or a note).

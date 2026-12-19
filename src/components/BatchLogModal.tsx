@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
   Layers,
   MapPin,
@@ -7,7 +8,14 @@ import {
   Syringe,
   X,
 } from 'lucide-react';
-import type { DoseAdjustment, DoseLog, InjectionZoneId, MassUnit, Protocol } from '../types';
+import type {
+  DoseAdjustment,
+  DoseLog,
+  InjectionZoneId,
+  MassUnit,
+  Protocol,
+  Route,
+} from '../types';
 import { calculateReconstitution, formatNumber } from '../utils/calculations';
 import {
   computeBatchTimestamps,
@@ -22,6 +30,7 @@ import {
   getRecommendedSite,
   INJECTION_ZONES,
   ZONE_MAP,
+  zoneSupportsRoutes,
 } from '../utils/sites';
 import { AnatomicalSvg, STATUS_COLORS } from './AnatomicalSvg';
 
@@ -58,7 +67,6 @@ interface DraftRow {
   selected: boolean;
   doseAmount: string;
   doseUnit: MassUnit;
-  siteId: InjectionZoneId;
 }
 
 function toDatetimeLocalValue(d: Date): string {
@@ -66,33 +74,10 @@ function toDatetimeLocalValue(d: Date): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-// Assign distinct recommended sites sequentially for each selected row
-function assignDistinctSites(
-  drafts: DraftRow[],
-  existingLogs: DoseLog[],
-  disabled: InjectionZoneId[]
-): DraftRow[] {
-  const usedInBatch = new Set<InjectionZoneId>();
-  return drafts.map((row) => {
-    const rec =
-      getRecommendedSite(
-        existingLogs,
-        [...disabled, ...Array.from(usedInBatch)],
-        row.protocol.route
-      ) ?? getRecommendedSite(existingLogs, disabled, row.protocol.route);
-    const siteId = rec?.meta.id ?? 'abd-lu';
-    if (row.selected) {
-      usedInBatch.add(siteId);
-    }
-    return { ...row, siteId };
-  });
-}
-
 function buildInitialRows(
   protocols: Protocol[],
   logs: DoseLog[],
   doseAdjustments: DoseAdjustment[],
-  disabledSites: InjectionZoneId[],
   now: Date
 ): DraftRow[] {
   const todayKey = toLocalDateKey(now);
@@ -116,7 +101,6 @@ function buildInitialRows(
       selected: true,
       doseAmount: String(slot.protocol.doseAmount),
       doseUnit: slot.protocol.doseUnit,
-      siteId: 'abd-lu' as InjectionZoneId,
     })),
     ...activeProtocols
       .filter((p) => !includedProtocolIds.has(p.id))
@@ -128,12 +112,13 @@ function buildInitialRows(
         selected: pendingSlots.length === 0,
         doseAmount: String(p.doseAmount),
         doseUnit: p.doseUnit,
-        siteId: 'abd-lu' as InjectionZoneId,
       })),
   ];
 
-  return assignDistinctSites(initialDrafts, logs, disabledSites);
+  return initialDrafts;
 }
+
+const ROUTE_ORDER: Route[] = ['SubQ', 'IM'];
 
 /**
  * Mounts the form only while open so its draft rows are initialized once per opening.
@@ -154,9 +139,12 @@ const BatchLogForm: React.FC<Omit<BatchLogModalProps, 'isOpen'>> = ({
 }) => {
   const [openedAt] = useState(() => new Date());
   const [rows, setRows] = useState<DraftRow[]>(() =>
-    buildInitialRows(protocols, logs, doseAdjustments, disabledSites, openedAt)
+    buildInitialRows(protocols, logs, doseAdjustments, openedAt)
   );
-  const [openMapRowKey, setOpenMapRowKey] = useState<string | null>(null);
+  // One injection site for every dose in the batch. null = follow the recommendation,
+  // which adapts to the routes of the selected doses until the user picks a site.
+  const [chosenSiteId, setChosenSiteId] = useState<InjectionZoneId | null>(null);
+  const [showMap, setShowMap] = useState(false);
   const [mapViewSide, setMapViewSide] = useState<'front' | 'back'>('front');
   const [timestampLocal, setTimestampLocal] = useState<string>(() =>
     toDatetimeLocalValue(openedAt)
@@ -201,35 +189,45 @@ const BatchLogForm: React.FC<Omit<BatchLogModalProps, 'isOpen'>> = ({
   }, [rows]);
 
   const selectedRows = evaluatedRows.filter((r) => r.selected);
-  const canSubmit = selectedRows.length > 0 && selectedRows.every((r) => r.valid);
+  const selectedRoutes = ROUTE_ORDER.filter((route) =>
+    selectedRows.some((r) => r.protocol.route === route)
+  );
+  const recommended = getRecommendedSite(
+    logs,
+    disabledSites,
+    selectedRoutes.length > 0 ? selectedRoutes : undefined
+  );
+  const siteId: InjectionZoneId = chosenSiteId ?? recommended?.meta.id ?? 'abd-lu';
+  const siteSuitsRoutes = zoneSupportsRoutes(siteId, selectedRoutes);
+  const selectedZoneState = zoneStates[siteId];
+
+  const canSubmit =
+    selectedRows.length > 0 && selectedRows.every((r) => r.valid) && siteSuitsRoutes;
 
   const toggleRow = (rowKey: string) => {
     setRows((prev) =>
       prev.map((r) => (r.rowKey === rowKey ? { ...r, selected: !r.selected } : r))
     );
-    if (openMapRowKey === rowKey) {
-      setOpenMapRowKey(null);
-    }
+  };
+
+  const chooseSite = (nextId: InjectionZoneId) => {
+    setChosenSiteId(nextId);
+    const v = ZONE_MAP[nextId]?.view;
+    if (v === 'back') setMapViewSide('back');
+    else if (v === 'front') setMapViewSide('front');
+  };
+
+  const toggleMap = () => {
+    setShowMap((open) => {
+      if (!open) setMapViewSide(ZONE_MAP[siteId]?.view === 'back' ? 'back' : 'front');
+      return !open;
+    });
   };
 
   const updateRow = (rowKey: string, patch: Partial<DraftRow>) => {
     setRows((prev) =>
       prev.map((r) => (r.rowKey === rowKey ? { ...r, ...patch } : r))
     );
-  };
-
-  const handleToggleRowMap = (row: DraftRow) => {
-    if (openMapRowKey === row.rowKey) {
-      setOpenMapRowKey(null);
-      return;
-    }
-    setOpenMapRowKey(row.rowKey);
-    const v = ZONE_MAP[row.siteId]?.view;
-    setMapViewSide(v === 'back' ? 'back' : 'front');
-  };
-
-  const handleAutoRotate = () => {
-    setRows((prev) => assignDistinctSites(prev, logs, disabledSites));
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -246,7 +244,7 @@ const BatchLogForm: React.FC<Omit<BatchLogModalProps, 'isOpen'>> = ({
       doseUnit: r.doseUnit,
       syringeUnits: r.syringeUnits,
       volumeMl: r.volumeMl,
-      siteId: r.siteId,
+      siteId,
       timestamp: timestamps[idx],
       slotIndex: r.slotIndex,
       scheduledDateKey: r.scheduledDateKey,
@@ -271,7 +269,7 @@ const BatchLogForm: React.FC<Omit<BatchLogModalProps, 'isOpen'>> = ({
                 Log Multiple Doses
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Select doses to log together with distinct auto-rotated injection sites.
+                Log several doses at once, all at the same injection site.
               </p>
             </div>
           </div>
@@ -287,18 +285,9 @@ const BatchLogForm: React.FC<Omit<BatchLogModalProps, 'isOpen'>> = ({
         <form onSubmit={handleSubmit} className="p-6 space-y-5">
           {/* Dose Rows */}
           <div className="space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Doses ({selectedRows.length} selected)
-              </span>
-              <button
-                type="button"
-                onClick={handleAutoRotate}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-teal-200 dark:border-teal-800 bg-teal-50/70 dark:bg-teal-950/40 text-teal-700 dark:text-teal-300 hover:bg-teal-100 dark:hover:bg-teal-950 text-[11px] font-semibold transition-colors cursor-pointer"
-              >
-                <Sparkles className="w-3 h-3" /> Auto-Rotate Sites
-              </button>
-            </div>
+            <span className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Doses ({selectedRows.length} selected)
+            </span>
 
             {evaluatedRows.length === 0 ? (
               <div className="py-8 text-center text-sm text-slate-500 dark:text-slate-400 border border-dashed border-slate-200 dark:border-slate-700 rounded-xl">
@@ -307,13 +296,6 @@ const BatchLogForm: React.FC<Omit<BatchLogModalProps, 'isOpen'>> = ({
             ) : (
               <div className="space-y-2.5">
                 {evaluatedRows.map((row) => {
-                  const isMapOpen = openMapRowKey === row.rowKey;
-                  const selectedZoneState = zoneStates[row.siteId];
-                  const recommendedForRow = getRecommendedSite(
-                    logs,
-                    disabledSites,
-                    row.protocol.route
-                  );
                   return (
                     <div
                       key={row.rowKey}
@@ -353,165 +335,195 @@ const BatchLogForm: React.FC<Omit<BatchLogModalProps, 'isOpen'>> = ({
                       </div>
 
                       {row.selected && (
-                        <div className="mt-3 space-y-2.5 pl-6">
-                          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
-                            {/* Dose amount + unit */}
-                            <div className="sm:col-span-4 flex rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 overflow-hidden">
-                              <input
-                                type="number"
-                                min="0.001"
-                                step="any"
-                                value={row.doseAmount}
-                                onChange={(e) =>
-                                  updateRow(row.rowKey, { doseAmount: e.target.value })
-                                }
-                                aria-label={`${row.protocol.name} dose amount`}
-                                className="w-full px-2.5 py-1.5 bg-transparent font-mono text-xs font-medium text-slate-900 dark:text-slate-100 focus:outline-none"
-                              />
-                              <select
-                                value={row.doseUnit}
-                                onChange={(e) =>
-                                  updateRow(row.rowKey, {
-                                    doseUnit: e.target.value as MassUnit,
-                                  })
-                                }
-                                className="px-2 bg-slate-50 dark:bg-slate-800 border-l border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 focus:outline-none"
-                              >
-                                <option value="mcg">mcg</option>
-                                <option value="mg">mg</option>
-                              </select>
-                            </div>
-
-                            {/* Injection Site dropdown + Body Map toggle */}
-                            <div className="sm:col-span-8 flex items-center gap-1.5">
-                              <select
-                                value={row.siteId}
-                                onChange={(e) => {
-                                  const nextId = e.target.value as InjectionZoneId;
-                                  updateRow(row.rowKey, { siteId: nextId });
-                                  if (isMapOpen) {
-                                    const v = ZONE_MAP[nextId]?.view;
-                                    if (v === 'back') setMapViewSide('back');
-                                    else if (v === 'front') setMapViewSide('front');
-                                  }
-                                }}
-                                aria-label={`${row.protocol.name} injection site`}
-                                className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-teal-500"
-                              >
-                                {INJECTION_ZONES.map((z) => {
-                                  const st = zoneStates[z.id];
-                                  const tag =
-                                    st.status === 'ready'
-                                      ? 'Ready'
-                                      : st.status === 'recent'
-                                      ? 'Recent'
-                                      : st.status === 'avoid'
-                                      ? 'Avoid <72h'
-                                      : 'Disabled';
-                                  return (
-                                    <option key={z.id} value={z.id}>
-                                      {z.label} — {tag} ({formatRelativeRecency(st)})
-                                    </option>
-                                  );
-                                })}
-                              </select>
-
-                              <button
-                                type="button"
-                                onClick={() => handleToggleRowMap(row)}
-                                title={isMapOpen ? 'Hide Body Map' : 'Pick site on Body Map'}
-                                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold shrink-0 transition-colors cursor-pointer ${
-                                  isMapOpen
-                                    ? 'border-teal-600 bg-teal-600 text-white'
-                                    : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-teal-500 hover:text-teal-700 dark:hover:text-teal-300'
-                                }`}
-                              >
-                                <MapPin className="w-3.5 h-3.5" />
-                                <span className="hidden sm:inline">Map</span>
-                              </button>
-                            </div>
+                        <div className="mt-3 pl-6">
+                          {/* Dose amount + unit */}
+                          <div className="w-full sm:w-56 flex rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 overflow-hidden">
+                            <input
+                              type="number"
+                              min="0.001"
+                              step="any"
+                              value={row.doseAmount}
+                              onChange={(e) =>
+                                updateRow(row.rowKey, { doseAmount: e.target.value })
+                              }
+                              aria-label={`${row.protocol.name} dose amount`}
+                              className="w-full px-2.5 py-1.5 bg-transparent font-mono text-xs font-medium text-slate-900 dark:text-slate-100 focus:outline-none"
+                            />
+                            <select
+                              value={row.doseUnit}
+                              onChange={(e) =>
+                                updateRow(row.rowKey, {
+                                  doseUnit: e.target.value as MassUnit,
+                                })
+                              }
+                              aria-label={`${row.protocol.name} dose unit`}
+                              className="px-2 bg-slate-50 dark:bg-slate-800 border-l border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 focus:outline-none"
+                            >
+                              <option value="mcg">mcg</option>
+                              <option value="mg">mg</option>
+                            </select>
                           </div>
-
-                          {/* Inline Interactive Body Map Picker */}
-                          {isMapOpen && (
-                            <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 space-y-2.5">
-                              <div className="flex items-center justify-between gap-2">
-                                <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-0.5">
-                                  <button
-                                    type="button"
-                                    onClick={() => setMapViewSide('front')}
-                                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
-                                      mapViewSide === 'front'
-                                        ? 'bg-teal-600 text-white'
-                                        : 'text-slate-500 dark:text-slate-400'
-                                    }`}
-                                  >
-                                    Front
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setMapViewSide('back')}
-                                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
-                                      mapViewSide === 'back'
-                                        ? 'bg-teal-600 text-white'
-                                        : 'text-slate-500 dark:text-slate-400'
-                                    }`}
-                                  >
-                                    Back
-                                  </button>
-                                </div>
-
-                                <div className="flex items-center gap-2 text-[10px] font-medium text-slate-500 dark:text-slate-400">
-                                  <span className="inline-flex items-center gap-1">
-                                    <span className="w-2 h-2 rounded-full bg-emerald-500" /> Ready
-                                  </span>
-                                  <span className="inline-flex items-center gap-1">
-                                    <span className="w-2 h-2 rounded-full bg-amber-500" /> 3–7d
-                                  </span>
-                                  <span className="inline-flex items-center gap-1">
-                                    <span className="w-2 h-2 rounded-full bg-rose-500" /> &lt;72h
-                                  </span>
-                                </div>
-                              </div>
-
-                              <div className="flex justify-center">
-                                <AnatomicalSvg
-                                  viewSide={mapViewSide}
-                                  zoneStates={zoneStates}
-                                  selectedZoneId={row.siteId}
-                                  recommendedZoneId={recommendedForRow?.meta.id}
-                                  onSelectZone={(zId) => updateRow(row.rowKey, { siteId: zId })}
-                                  className="w-full max-w-[195px] h-auto select-none"
-                                />
-                              </div>
-
-                              {selectedZoneState && (
-                                <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs">
-                                  <div className="min-w-0">
-                                    <div className="font-semibold text-slate-900 dark:text-slate-100 truncate">
-                                      {selectedZoneState.meta.label}
-                                    </div>
-                                    <div className="text-[11px] text-slate-400">
-                                      Last used: {formatRelativeRecency(selectedZoneState)}
-                                    </div>
-                                  </div>
-                                  <span
-                                    className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border shrink-0 ${
-                                      STATUS_COLORS[selectedZoneState.status].badge
-                                    }`}
-                                  >
-                                    {STATUS_COLORS[selectedZoneState.status].label}
-                                  </span>
-                                </div>
-                              )}
-                            </div>
-                          )}
                         </div>
                       )}
                     </div>
                   );
                 })}
               </div>
+            )}
+          </div>
+
+          {/* Shared Injection Site */}
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="batch-site"
+                className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400"
+              >
+                Injection Site{selectedRows.length > 1 ? ` (all ${selectedRows.length} doses)` : ''}
+              </label>
+              {chosenSiteId && recommended && chosenSiteId !== recommended.meta.id && (
+                <button
+                  type="button"
+                  onClick={() => setChosenSiteId(null)}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-700 dark:text-teal-300 hover:underline cursor-pointer"
+                >
+                  <Sparkles className="w-3 h-3" /> Use recommended ({recommended.meta.shortLabel})
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <select
+                id="batch-site"
+                value={siteId}
+                onChange={(e) => chooseSite(e.target.value as InjectionZoneId)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-teal-500"
+              >
+                {INJECTION_ZONES.map((z) => {
+                  const st = zoneStates[z.id];
+                  const suits = zoneSupportsRoutes(z.id, selectedRoutes);
+                  const tag =
+                    st.status === 'ready'
+                      ? 'Ready'
+                      : st.status === 'recent'
+                        ? 'Recent'
+                        : st.status === 'avoid'
+                          ? 'Avoid <72h'
+                          : 'Disabled';
+                  return (
+                    <option key={z.id} value={z.id} disabled={!suits && z.id !== siteId}>
+                      {z.label} — {tag} ({formatRelativeRecency(st)})
+                      {!suits ? ` · ${z.routes.join('/')} only` : ''}
+                    </option>
+                  );
+                })}
+              </select>
+              <button
+                id="btn-batch-site-map"
+                type="button"
+                onClick={toggleMap}
+                aria-expanded={showMap}
+                title={showMap ? 'Hide Body Map' : 'Pick site on Body Map'}
+                className={`inline-flex items-center gap-1 px-3 py-2 rounded-xl border text-xs font-semibold shrink-0 transition-colors cursor-pointer ${
+                  showMap
+                    ? 'border-teal-600 bg-teal-600 text-white'
+                    : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-teal-500 hover:text-teal-700 dark:hover:text-teal-300'
+                }`}
+              >
+                <MapPin className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Body Map</span>
+              </button>
+            </div>
+
+            {showMap && (
+              <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setMapViewSide('front')}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                        mapViewSide === 'front'
+                          ? 'bg-teal-600 text-white'
+                          : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      Front
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMapViewSide('back')}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                        mapViewSide === 'back'
+                          ? 'bg-teal-600 text-white'
+                          : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      Back
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-2 text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                    <span className="inline-flex items-center gap-1">
+                      <span className="w-2 h-2 rounded-full bg-emerald-500" /> Ready
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <span className="w-2 h-2 rounded-full bg-amber-500" /> 3–7d
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <span className="w-2 h-2 rounded-full bg-rose-500" /> &lt;72h
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex justify-center">
+                  <AnatomicalSvg
+                    viewSide={mapViewSide}
+                    zoneStates={zoneStates}
+                    selectedZoneId={siteId}
+                    recommendedZoneId={recommended?.meta.id}
+                    onSelectZone={chooseSite}
+                    className="w-full max-w-[205px] h-auto select-none"
+                  />
+                </div>
+              </div>
+            )}
+
+            {selectedZoneState && (
+              <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs">
+                <div className="min-w-0">
+                  <div className="font-semibold text-slate-900 dark:text-slate-100 truncate flex items-center gap-1.5">
+                    {selectedZoneState.meta.label}
+                    {recommended?.meta.id === siteId && (
+                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-teal-50 dark:bg-teal-950/60 text-[10px] font-semibold text-teal-700 dark:text-teal-300">
+                        <Sparkles className="w-2.5 h-2.5" /> Recommended
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    Last used: {formatRelativeRecency(selectedZoneState)}
+                  </div>
+                </div>
+                <span
+                  className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border shrink-0 ${
+                    STATUS_COLORS[selectedZoneState.status].badge
+                  }`}
+                >
+                  {STATUS_COLORS[selectedZoneState.status].label}
+                </span>
+              </div>
+            )}
+
+            {!siteSuitsRoutes && (
+              <p
+                role="alert"
+                className="flex items-start gap-1.5 text-xs font-medium text-rose-600 dark:text-rose-400"
+              >
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-px" />
+                {ZONE_MAP[siteId]?.label ?? 'This site'} can&apos;t be used for{' '}
+                {selectedRoutes.filter((r) => !ZONE_MAP[siteId]?.routes.includes(r)).join(' or ')}{' '}
+                doses. Pick a site that suits every selected dose.
+              </p>
             )}
           </div>
 

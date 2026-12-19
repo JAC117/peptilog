@@ -4,7 +4,15 @@ export interface ServerState {
   users: Array<{
     id: string;
     name: string;
-    logs: Array<{ id: string; notes?: string; scheduledDateKey?: string; slotIndex?: number; protocolId: string }>;
+    protocols: Array<{ id: string; name: string; route: 'SubQ' | 'IM'; active: boolean }>;
+    logs: Array<{
+      id: string;
+      notes?: string;
+      scheduledDateKey?: string;
+      slotIndex?: number;
+      protocolId: string;
+      siteId: string;
+    }>;
     doseAdjustments?: Array<{
       id: string;
       kind: 'skipped' | 'deferred';
@@ -21,10 +29,30 @@ export const isStateCall = (method: string, status?: number) => (r: Response) =>
   (status === undefined || r.status() === status);
 
 /**
+ * The first device to open an empty server seeds it with sample data dated relative to that
+ * browser's clock. Seed with the real clock so tests that pin a future day still find the
+ * sample protocols running, whatever order the tests run in.
+ */
+async function ensureSeededWithRealClock(browser: Browser): Promise<void> {
+  const context = await browser.newContext();
+  try {
+    const res = await context.request.get('./api/state');
+    if (res.status() !== 404) return;
+    const page = await context.newPage();
+    const seeded = page.waitForResponse(isStateCall('PUT', 200));
+    await page.goto('./');
+    await seeded;
+  } finally {
+    await context.close();
+  }
+}
+
+/**
  * Opens a fresh browser context (a separate "device") and waits until it has hydrated from
  * (or seeded) the add-on's server state. Pass `clockAt` to pin the browser's clock.
  */
 export async function openDevice(browser: Browser, clockAt?: Date): Promise<Page> {
+  if (clockAt) await ensureSeededWithRealClock(browser);
   const page = await (await browser.newContext()).newPage();
   if (clockAt) await page.clock.install({ time: clockAt });
   // First device seeds the server (PUT); later ones hydrate from it (GET 200)
