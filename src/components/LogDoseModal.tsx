@@ -17,8 +17,10 @@ import {
   getRecommendedSite,
   INJECTION_ZONES,
   ZONE_MAP,
+  zoneSupportsRoutes,
 } from '../utils/sites';
 import { calculateReconstitution, formatNumber } from '../utils/calculations';
+import { parseDatetimeLocal } from '../utils/validation';
 import { AnatomicalSvg, STATUS_COLORS } from './AnatomicalSvg';
 
 interface LogDoseModalProps {
@@ -132,11 +134,21 @@ const LogDoseForm: React.FC<LogDoseFormProps> = ({
   }, [protocol, useCustomDose, customDoseAmount, customDoseUnit]);
 
   const selectedState = zoneStates[siteId];
+  const siteSuitsRoute = zoneSupportsRoutes(siteId, [protocol.route]);
+  const parsedTime = timestampLocal ? parseDatetimeLocal(timestampLocal) : null;
+  const timeInvalid = timestampLocal !== '' && parsedTime === null;
+  const canSubmit = effectiveCalc.valid && siteSuitsRoute && !timeInvalid;
+
+  const chooseSite = (nextId: InjectionZoneId) => {
+    setSiteId(nextId);
+    if (ZONE_MAP[nextId]?.view === 'back') setMapViewSide('back');
+    else if (ZONE_MAP[nextId]?.view === 'front') setMapViewSide('front');
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!effectiveCalc.valid) return;
-    const dt = timestampLocal ? new Date(timestampLocal) : new Date();
+    if (!canSubmit) return;
+    const dt = parsedTime ?? new Date();
     onConfirm({
       protocol,
       doseAmount: effectiveCalc.doseAmount,
@@ -354,12 +366,7 @@ const LogDoseForm: React.FC<LogDoseFormProps> = ({
               <select
                 id="log-site"
                 value={siteId}
-                onChange={(e) => {
-                  const nextId = e.target.value as InjectionZoneId;
-                  setSiteId(nextId);
-                  if (ZONE_MAP[nextId]?.view === 'back') setMapViewSide('back');
-                  else if (ZONE_MAP[nextId]?.view === 'front') setMapViewSide('front');
-                }}
+                onChange={(e) => chooseSite(e.target.value as InjectionZoneId)}
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-teal-500"
               >
                 {INJECTION_ZONES.map((z) => {
@@ -372,9 +379,11 @@ const LogDoseForm: React.FC<LogDoseFormProps> = ({
                       : st.status === 'avoid'
                       ? 'Avoid <72h'
                       : 'Disabled';
+                  const suits = z.routes.includes(protocol.route);
                   return (
-                    <option key={z.id} value={z.id}>
+                    <option key={z.id} value={z.id} disabled={!suits && z.id !== siteId}>
                       {z.label} — {statusTag} ({formatRelativeRecency(st)})
+                      {!suits ? ` · ${z.routes.join('/')} only` : ''}
                     </option>
                   );
                 })}
@@ -428,7 +437,7 @@ const LogDoseForm: React.FC<LogDoseFormProps> = ({
                     zoneStates={zoneStates}
                     selectedZoneId={siteId}
                     recommendedZoneId={recommended?.meta.id}
-                    onSelectZone={setSiteId}
+                    onSelectZone={chooseSite}
                     className="w-full max-w-[205px] h-auto select-none"
                   />
                 </div>
@@ -456,7 +465,28 @@ const LogDoseForm: React.FC<LogDoseFormProps> = ({
               </div>
             )}
 
-            {selectedState?.status === 'avoid' && (
+            {!siteSuitsRoute && (
+              <div
+                role="alert"
+                className="flex flex-wrap items-start gap-x-2 gap-y-1 text-xs font-medium text-rose-600 dark:text-rose-400"
+              >
+                <span className="inline-flex items-start gap-1.5">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-px" />
+                  {ZONE_MAP[siteId]?.label ?? 'This site'} can&apos;t be used for {protocol.route} injections.
+                </span>
+                {recommended && (
+                  <button
+                    type="button"
+                    onClick={() => chooseSite(recommended.meta.id)}
+                    className="font-semibold text-teal-700 dark:text-teal-300 hover:underline cursor-pointer"
+                  >
+                    Use recommended ({recommended.meta.shortLabel})
+                  </button>
+                )}
+              </div>
+            )}
+
+            {siteSuitsRoute && selectedState?.status === 'avoid' && (
               <p className="text-xs text-rose-600 dark:text-rose-400">
                 Heads up: this site was used {formatRelativeRecency(selectedState)} (&lt;72 hours ago). Consider rotating to a green zone.
               </p>
@@ -473,8 +503,14 @@ const LogDoseForm: React.FC<LogDoseFormProps> = ({
               type="datetime-local"
               value={timestampLocal}
               onChange={(e) => setTimestampLocal(e.target.value)}
+              aria-invalid={timeInvalid}
               className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 font-mono text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-teal-500"
             />
+            {timeInvalid && (
+              <p role="alert" className="text-xs font-medium text-rose-600 dark:text-rose-400">
+                Enter a valid date and time.
+              </p>
+            )}
           </div>
 
           {/* Notes */}
@@ -504,7 +540,7 @@ const LogDoseForm: React.FC<LogDoseFormProps> = ({
             <button
               id="btn-confirm-log-dose"
               type="submit"
-              disabled={!effectiveCalc.valid}
+              disabled={!canSubmit}
               className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:bg-slate-300 dark:disabled:bg-slate-700 text-white text-sm font-semibold shadow-xs transition-colors cursor-pointer disabled:cursor-not-allowed"
             >
               <CheckCircle2 className="w-4 h-4" />

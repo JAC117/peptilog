@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { X } from 'lucide-react';
+import { AlertTriangle, X } from 'lucide-react';
 import type {
   CalculatorPrefill,
   FrequencyType,
@@ -10,6 +10,7 @@ import type {
 } from '../types';
 import { calculateReconstitution, formatNumber } from '../utils/calculations';
 import { toLocalDateKey } from '../utils/schedule';
+import { validateProtocolForm } from '../utils/validation';
 
 interface ProtocolModalProps {
   isOpen: boolean;
@@ -29,8 +30,6 @@ export const ProtocolModal: React.FC<ProtocolModalProps> = ({
   editingProtocol,
   prefill,
 }) => {
-  const todayKey = toLocalDateKey(new Date());
-
   const [name, setName] = useState('');
   const [doseAmount, setDoseAmount] = useState('250');
   const [doseUnit, setDoseUnit] = useState<MassUnit>('mcg');
@@ -43,14 +42,19 @@ export const ProtocolModal: React.FC<ProtocolModalProps> = ({
   const [specificDays, setSpecificDays] = useState<number[]>([1, 3, 5]);
   const [cycleOnDays, setCycleOnDays] = useState('5');
   const [cycleOffDays, setCycleOffDays] = useState('2');
-  const [startDate, setStartDate] = useState(todayKey);
-  const [reconstitutedDate, setReconstitutedDate] = useState(todayKey);
+  const [startDate, setStartDate] = useState(() => toLocalDateKey(new Date()));
+  const [reconstitutedDate, setReconstitutedDate] = useState(() => toLocalDateKey(new Date()));
   const [notes, setNotes] = useState('');
   const [color, setColor] = useState(ACCENT_COLORS[0]);
   const [active, setActive] = useState(true);
+  // Validation messages appear once the user tries to save
+  const [triedSubmit, setTriedSubmit] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
+    // Worked out here (not from render) so a form left open past midnight isn't reset
+    const todayKey = toLocalDateKey(new Date());
+    setTriedSubmit(false);
     if (editingProtocol) {
       setName(editingProtocol.name);
       setDoseAmount(String(editingProtocol.doseAmount));
@@ -106,7 +110,7 @@ export const ProtocolModal: React.FC<ProtocolModalProps> = ({
       setColor(ACCENT_COLORS[0]);
       setActive(true);
     }
-  }, [isOpen, editingProtocol, prefill, todayKey]);
+  }, [isOpen, editingProtocol, prefill]);
 
   if (!isOpen) return null;
 
@@ -125,9 +129,22 @@ export const ProtocolModal: React.FC<ProtocolModalProps> = ({
     );
   };
 
+  const errors = validateProtocolForm({
+    name,
+    doseAmount,
+    doseUnit,
+    vialQuantityMg,
+    bacWaterMl,
+    frequencyType,
+    specificDays,
+    startDate,
+    reconstitutedDate,
+  });
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return;
+    setTriedSubmit(true);
+    if (errors.length > 0) return;
     const vialMg = Math.max(0.01, parseFloat(vialQuantityMg) || 5);
     const remMg = editingProtocol
       ? Math.max(0, Math.min(vialMg, parseFloat(remainingMg) || 0))
@@ -174,7 +191,7 @@ export const ProtocolModal: React.FC<ProtocolModalProps> = ({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-5">
+        <form onSubmit={handleSubmit} noValidate className="p-6 space-y-5">
           {/* Compound Name & Color */}
           <div className="grid grid-cols-1 sm:grid-cols-12 gap-4">
             <div className="sm:col-span-8 space-y-1.5">
@@ -355,6 +372,11 @@ export const ProtocolModal: React.FC<ProtocolModalProps> = ({
               <option value="cycling">Cycling (e.g., 5 days on / 2 days off)</option>
             </select>
 
+            {frequencyType === 'specific_days' && specificDays.length === 0 && (
+              <p className="text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                Pick at least one day, or this protocol will never be scheduled.
+              </p>
+            )}
             {frequencyType === 'specific_days' && (
               <div className="flex flex-wrap gap-1.5 pt-1">
                 {DAY_LABELS.map((label, idx) => {
@@ -364,6 +386,7 @@ export const ProtocolModal: React.FC<ProtocolModalProps> = ({
                       key={label}
                       type="button"
                       onClick={() => toggleDay(idx)}
+                      aria-pressed={selected}
                       className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
                         selected
                           ? 'bg-teal-600 border-teal-600 text-white'
@@ -466,6 +489,21 @@ export const ProtocolModal: React.FC<ProtocolModalProps> = ({
               className="w-full px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-teal-500"
             />
           </div>
+
+          {triedSubmit && errors.length > 0 && (
+            <div
+              role="alert"
+              id="protocol-form-errors"
+              className="flex items-start gap-2 px-3.5 py-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 text-xs text-rose-700 dark:text-rose-300"
+            >
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-px" />
+              <ul className="space-y-0.5">
+                {errors.map((err) => (
+                  <li key={err}>{err}</li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           {/* Actions */}
           <div className="flex items-center justify-end gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">

@@ -121,6 +121,21 @@ export function App() {
   const activeUser: UserProfile =
     state.users.find((u) => u.id === state.activeUserId) ?? state.users[0];
 
+  // Dialogs that edit one profile's data close when the active profile changes (switching,
+  // adding, deleting or importing profiles, or a sync from another device), so a dose can
+  // never be logged into a different profile than the one it was opened for.
+  const [dialogsProfileId, setDialogsProfileId] = useState(activeUser.id);
+  if (dialogsProfileId !== activeUser.id) {
+    setDialogsProfileId(activeUser.id);
+    setLogModalTarget(null);
+    setSkipTarget(null);
+    setProtocolModalOpen(false);
+    setEditingProtocol(null);
+    setCalculatorPrefill(null);
+    setInventoryModalOpen(false);
+    setEditingInventoryItem(null);
+  }
+
   // Sync with the Home Assistant add-on. syncFailures counts consecutive failed attempts;
   // while it is above zero the app retries with backoff and shows a "not synced" banner.
   const [syncFailures, setSyncFailures] = useState(0);
@@ -502,19 +517,23 @@ export function App() {
 
     const logDateKey = toLocalDateKey(new Date(timestamp));
 
-    updateActiveUser((u) => ({
-      ...u,
-      logs: [newLog, ...u.logs],
-      protocols: u.protocols.map((p) => {
-        if (p.id !== protocol.id) return p;
-        // Only deduct from the current vial if the logged dose is on/after its reconstitution date
-        if (logDateKey < p.reconstitutedDate) return p;
-        return {
-          ...p,
-          remainingMg: Math.max(0, Number((p.remainingMg - doseMg).toFixed(6))),
-        };
-      }),
-    }));
+    updateActiveUser((u) => {
+      // Ignore a dose for a protocol that isn't in this profile (opened for another profile)
+      if (!u.protocols.some((p) => p.id === protocol.id)) return u;
+      return {
+        ...u,
+        logs: [newLog, ...u.logs],
+        protocols: u.protocols.map((p) => {
+          if (p.id !== protocol.id) return p;
+          // Only deduct from the current vial if the logged dose is on/after its reconstitution date
+          if (logDateKey < p.reconstitutedDate) return p;
+          return {
+            ...p,
+            remainingMg: Math.max(0, Number((p.remainingMg - doseMg).toFixed(6))),
+          };
+        }),
+      };
+    });
   };
 
   const handleConfirmBatchLog = (entries: BatchLogEntry[]) => {
@@ -539,6 +558,10 @@ export function App() {
     }));
 
     updateActiveUser((u) => {
+      // Only doses for protocols in this profile (the batch was opened for this profile)
+      const profileProtocolIds = new Set(u.protocols.map((p) => p.id));
+      const profileLogs = newLogs.filter((l) => profileProtocolIds.has(l.protocolId));
+      if (profileLogs.length === 0) return u;
       // Sum deductions per protocol only for doses on/after that protocol's reconstitutedDate
       const deductions = new Map<string, number>();
       for (const entry of entries) {
@@ -552,7 +575,7 @@ export function App() {
 
       return {
         ...u,
-        logs: [...newLogs, ...u.logs],
+        logs: [...profileLogs, ...u.logs],
         protocols: u.protocols.map((p) => {
           const deduct = deductions.get(p.id);
           if (!deduct) return p;
@@ -602,6 +625,7 @@ export function App() {
   ) => {
     const id = doseAdjustmentId(target.protocol.id, target.scheduledDateKey, target.slotIndex);
     updateActiveUser((u) => {
+      if (!u.protocols.some((p) => p.id === target.protocol.id)) return u;
       const existing = u.doseAdjustments.find((a) => a.id === id);
       const next: DoseAdjustment = {
         id,
@@ -715,27 +739,29 @@ export function App() {
   };
 
   const handlePullToFridge = (item: InventoryItem) => {
-    if (item.quantity <= 0) return;
     const todayKey = toLocalDateKey(new Date());
     const nowIso = new Date().toISOString();
+    const fridgeId = `inv-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
     updateActiveUser((u) => {
+      // Check the latest quantity (not the one shown when the button was pressed), so a
+      // double tap or a sync landing in between can't pull more vials than are stored
+      const current = u.inventory.find((it) => it.id === item.id);
+      if (!current || current.quantity <= 0) return u;
       const updated = u.inventory.map((it) =>
-        it.id === item.id
-          ? { ...it, quantity: Math.max(0, it.quantity - 1), updatedAt: nowIso }
-          : it
+        it.id === current.id ? { ...it, quantity: it.quantity - 1, updatedAt: nowIso } : it
       );
       const fridgeItem: InventoryItem = {
-        id: `inv-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        name: item.name,
+        id: fridgeId,
+        name: current.name,
         form: 'reconstituted',
         location: 'fridge',
         quantity: 1,
-        strengthAmount: item.strengthAmount,
-        strengthUnit: item.strengthUnit,
-        batchNumber: item.batchNumber,
-        vendor: item.vendor,
-        expirationDate: item.expirationDate,
+        strengthAmount: current.strengthAmount,
+        strengthUnit: current.strengthUnit,
+        batchNumber: current.batchNumber,
+        vendor: current.vendor,
+        expirationDate: current.expirationDate,
         reconstitutedDate: todayKey,
         notes: `Pulled from freezer on ${todayKey}`,
         updatedAt: nowIso,
@@ -914,6 +940,7 @@ export function App() {
       <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 pb-24 md:pb-10">
         {activeTab === 'dashboard' && (
           <DashboardView
+            key={activeUser.id}
             protocols={activeUser.protocols}
             logs={activeUser.logs}
             disabledSites={activeUser.disabledSites}

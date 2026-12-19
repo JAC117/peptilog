@@ -12,6 +12,7 @@ import {
 import type { DoseLog, InjectionZoneId, MassUnit, Protocol, Route } from '../types';
 import { calculateReconstitution, formatNumber } from '../utils/calculations';
 import { computeBatchTimestamps } from '../utils/schedule';
+import { parseDatetimeLocal } from '../utils/validation';
 import {
   computeZoneStates,
   formatRelativeRecency,
@@ -181,7 +182,9 @@ const BatchLogSheetForm: React.FC<BatchLogSheetProps & { items: BatchLogItem[] }
   const siteSuitsRoutes = zoneSupportsRoutes(siteId, selectedRoutes);
   const selectedZoneState = zoneStates[siteId];
   const dosesValid = evaluatedRows.every((r) => r.valid);
-  const canSubmit = dosesValid && siteSuitsRoutes;
+  const parsedTime = timestampLocal ? parseDatetimeLocal(timestampLocal) : null;
+  const timeInvalid = timestampLocal !== '' && parsedTime === null;
+  const canSubmit = dosesValid && siteSuitsRoutes && !timeInvalid;
   const count = items.length;
   const doseWord = count === 1 ? 'Dose' : 'Doses';
 
@@ -222,8 +225,7 @@ const BatchLogSheetForm: React.FC<BatchLogSheetProps & { items: BatchLogItem[] }
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!canSubmit) return;
-    const parsedTime = timestampLocal ? new Date(timestampLocal) : new Date();
-    const baseTime = Number.isNaN(parsedTime.getTime()) ? new Date() : parsedTime;
+    const baseTime = parsedTime ?? new Date();
     const noteText = sharedNotes.trim() || undefined;
     const timestamps = computeBatchTimestamps(baseTime, evaluatedRows.length);
 
@@ -560,6 +562,11 @@ const BatchLogSheetForm: React.FC<BatchLogSheetProps & { items: BatchLogItem[] }
                 onChange={(e) => setTimestampLocal(e.target.value)}
                 className="w-full px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 font-mono text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-teal-500"
               />
+              {timeInvalid && (
+                <p role="alert" className="text-xs font-medium text-rose-600 dark:text-rose-400">
+                  Enter a valid date and time.
+                </p>
+              )}
             </div>
 
             <div className="space-y-1.5">

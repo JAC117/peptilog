@@ -1,12 +1,18 @@
 # Changelog
 
-## 2.2.1
+## 2.3.0
 
 - **Fixed schedules drifting by a day after a daylight-saving change.** From the spring change until autumn, every-other-day and cycling schedules (and vial age, Storage tab day counts, and "Today/Tomorrow/Yesterday" labels) were off by one in time zones with daylight saving; every-other-day also skipped a dose at the spring change and doubled one in autumn. Days are now counted on calendar dates.
 - **Failed saves are no longer lost.** When a save can't reach Home Assistant, the change stays on the device, a **Not synced to Home Assistant** banner appears with **Retry now**, and PepiLog retries automatically (after 2s, 5s, 15s, 30s, then every minute), when the app regains focus, and when the device comes back online.
 - Changes that never reached Home Assistant before the app was closed, and edits made while the app was still loading, are now merged with the server's copy on the next sync instead of being replaced by it.
 - If Home Assistant can't be reached when the app opens, PepiLog keeps trying to connect instead of staying unsynced until reload.
 - The add-on now flushes each save to disk, keeps the previous good state as `peptilog-state.json.bak`, and recovers from a damaged state file automatically (the damaged copy is kept as `peptilog-state.json.corrupt-<timestamp>`). Previously a damaged file made every load and save fail.
+- **Protocol form checks before saving.** It lists what's missing instead of saving a broken protocol: a name, vial amount, BAC water, a dose above zero (and no larger than the whole vial), at least one day for **Specific days** (with a hint as soon as none are ticked), and valid start and reconstitution dates.
+- **Log Dose checks the injection site against the protocol's route.** Sites that don't suit it (e.g. abdomen for IM) are unavailable in the list; picking one on the Body Map blocks logging with **Use recommended**.
+- **Invalid administration times are rejected** in Log Dose and Log several (e.g. a mistyped 5-digit year), instead of the Log button failing or silently using the current time.
+- **Switching profile closes open dose, skip, protocol, and inventory dialogs and resets dose selection,** so a dose can't be logged into a different profile than the one it was opened for. Doses, batches, and skips for a protocol outside the current profile are ignored.
+- **Pull 1 → Fridge** checks the latest freezer quantity, so a fast double tap can't create two fridge vials from one.
+- Protocol and inventory forms left open past midnight no longer reset what you've typed.
 
 ## 2.2.0
 

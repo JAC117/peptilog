@@ -32,7 +32,6 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
   editingItem,
   onSave,
 }) => {
-  const todayKey = toLocalDateKey(new Date());
 
   const [name, setName] = useState('');
   const [form, setForm] = useState<InventoryForm>('lyophilized');
@@ -43,11 +42,13 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
   const [batchNumber, setBatchNumber] = useState('');
   const [vendor, setVendor] = useState('');
   const [expirationDate, setExpirationDate] = useState('');
-  const [reconstitutedDate, setReconstitutedDate] = useState(todayKey);
+  const [reconstitutedDate, setReconstitutedDate] = useState(() => toLocalDateKey(new Date()));
   const [notes, setNotes] = useState('');
 
   useEffect(() => {
     if (!isOpen) return;
+    // Worked out here (not from render) so a form left open past midnight isn't reset
+    const todayKey = toLocalDateKey(new Date());
     if (editingItem) {
       setName(editingItem.name);
       setForm(editingItem.form);
@@ -73,7 +74,7 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
       setReconstitutedDate(todayKey);
       setNotes('');
     }
-  }, [isOpen, editingItem, todayKey]);
+  }, [isOpen, editingItem]);
 
   if (!isOpen) return null;
 
@@ -107,7 +108,8 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
       batchNumber: batchNumber.trim() || undefined,
       vendor: vendor.trim() || undefined,
       expirationDate: expirationDate || undefined,
-      reconstitutedDate: form === 'reconstituted' ? reconstitutedDate || todayKey : undefined,
+      reconstitutedDate:
+        form === 'reconstituted' ? reconstitutedDate || toLocalDateKey(new Date()) : undefined,
       notes: notes.trim() || undefined,
     });
     onClose();
