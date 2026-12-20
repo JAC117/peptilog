@@ -11,7 +11,9 @@ import {
   Snowflake,
   Sparkles,
   Sun,
+  Undo2,
   UserCheck,
+  X,
 } from 'lucide-react';
 import type {
   AppState,
@@ -20,11 +22,19 @@ import type {
   DoseLog,
   InjectionZoneId,
   InventoryItem,
+  InventoryItemStatus,
   Protocol,
+  SyringeSize,
   UserProfile,
+  VialEndReason,
+  VialRecord,
 } from './types';
-import { toMg } from './utils/calculations';
-import { doseAdjustmentId, toLocalDateKey } from './utils/schedule';
+import { calculateReconstitution, formatNumber, toMg } from './utils/calculations';
+import {
+  computeProtocolChanges,
+  createProtocolEvent,
+} from './utils/reconstitution';
+import { doseAdjustmentId, formatScheduleLabel, toLocalDateKey } from './utils/schedule';
 import { mergeUsersThreeWay } from './utils/syncMerge';
 import {
   checkAddonHealth,
@@ -41,11 +51,16 @@ import type { BatchLogEntry } from './components/BatchLogSheet';
 import { BodyMap } from './components/BodyMap';
 import { CalculatorView } from './components/CalculatorView';
 import { DashboardView } from './components/DashboardView';
-import { HistoryView } from './components/HistoryView';
+import { HistoryView, type HistorySubTab } from './components/HistoryView';
 import { InventoryModal } from './components/InventoryModal';
 import { InventoryView } from './components/InventoryView';
 import { LogDoseModal } from './components/LogDoseModal';
 import { ProtocolModal } from './components/ProtocolModal';
+import {
+  ReconstituteVialModal,
+  type ReconstituteModalContext,
+  type ReconstituteVialPayload,
+} from './components/ReconstituteVialModal';
 import { SettingsModal } from './components/SettingsModal';
 import { SkipDoseModal, type SkipDoseTarget } from './components/SkipDoseModal';
 import { UserSwitcher } from './components/UserSwitcher';
@@ -107,6 +122,19 @@ export function App() {
   const [inventoryModalOpen, setInventoryModalOpen] = useState(false);
   const [editingInventoryItem, setEditingInventoryItem] = useState<InventoryItem | null>(null);
 
+  const [reconstituteContext, setReconstituteContext] = useState<ReconstituteModalContext | null>(
+    null
+  );
+  const [historyNavRequest, setHistoryNavRequest] = useState<{
+    tab: HistorySubTab;
+    protocolId?: string;
+    nonce: number;
+  } | null>(null);
+  const [undoDeleteToast, setUndoDeleteToast] = useState<{
+    protocolId: string;
+    protocolName: string;
+    previousActive: boolean;
+  } | null>(null);
 
   const [logModalTarget, setLogModalTarget] = useState<{
     protocol: Protocol;
@@ -134,7 +162,15 @@ export function App() {
     setCalculatorPrefill(null);
     setInventoryModalOpen(false);
     setEditingInventoryItem(null);
+    setReconstituteContext(null);
+    setUndoDeleteToast(null);
   }
+
+  useEffect(() => {
+    if (!undoDeleteToast) return;
+    const timer = window.setTimeout(() => setUndoDeleteToast(null), 8000);
+    return () => window.clearTimeout(timer);
+  }, [undoDeleteToast]);
 
   // Sync with the Home Assistant add-on. syncFailures counts consecutive failed attempts;
   // while it is above zero the app retries with backoff and shows a "not synced" banner.
@@ -389,6 +425,8 @@ export function App() {
       disabledSites: [],
       inventory: [],
       doseAdjustments: [],
+      vialHistory: [],
+      protocolHistory: [],
       isSampleData: false,
     };
     setState((prev) => ({
@@ -421,30 +459,144 @@ export function App() {
     });
   };
 
+  // Shared guard: match doses to the active vial by vialId when both exist, else by date.
+  const belongsToCurrentVial = (
+    logVialId: string | undefined,
+    logDateKey: string,
+    p: Protocol
+  ): boolean => {
+    if (logVialId && p.activeVialId) return logVialId === p.activeVialId;
+    return logDateKey >= p.reconstitutedDate;
+  };
+
   // Protocol & Log actions (scoped to activeUser)
   const handleSaveProtocol = (input: Omit<Protocol, 'id'> & { id?: string }) => {
+    const nowIso = new Date().toISOString();
     updateActiveUser((u) => {
       if (input.id) {
+        const existing = u.protocols.find((p) => p.id === input.id);
+        if (!existing) return u;
+        const updatedProtocol: Protocol = {
+          ...existing,
+          ...input,
+          id: input.id,
+          updatedAt: nowIso,
+        };
+        const changes = computeProtocolChanges(existing, updatedProtocol);
+        const event =
+          changes.length > 0
+            ? createProtocolEvent({
+                protocol: updatedProtocol,
+                type: 'updated',
+                summary: `Updated ${changes.map((c) => c.label.toLowerCase()).join(', ')}`,
+                changes,
+                timestamp: nowIso,
+              })
+            : null;
         return {
           ...u,
-          protocols: u.protocols.map((p) =>
-            p.id === input.id ? { ...input, id: input.id } : p
-          ),
+          protocols: u.protocols.map((p) => (p.id === input.id ? updatedProtocol : p)),
+          protocolHistory: event ? [event, ...u.protocolHistory] : u.protocolHistory,
         };
       }
+
+      const vialId = `vial-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       const newProtocol: Protocol = {
         ...input,
         id: `proto-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        activeVialId: vialId,
+        reconstitutedAt: nowIso,
+        createdAt: nowIso,
+        updatedAt: nowIso,
       };
+      const initialVial: VialRecord = {
+        id: vialId,
+        protocolId: newProtocol.id,
+        protocolName: newProtocol.name,
+        vialQuantityMg: newProtocol.vialQuantityMg,
+        bacWaterMl: newProtocol.bacWaterMl,
+        concentrationMgPerMl: newProtocol.vialQuantityMg / newProtocol.bacWaterMl,
+        reconstitutedDate: newProtocol.reconstitutedDate,
+        reconstitutedAt: nowIso,
+      };
+      const createdEvent = createProtocolEvent({
+        protocol: newProtocol,
+        type: 'created',
+        summary: `Created protocol · ${formatNumber(newProtocol.doseAmount, 4)} ${newProtocol.doseUnit} (${formatScheduleLabel(newProtocol)} · ${newProtocol.route})`,
+        timestamp: nowIso,
+      });
       return {
         ...u,
         protocols: [newProtocol, ...u.protocols],
+        vialHistory: [initialVial, ...u.vialHistory],
+        protocolHistory: [createdEvent, ...u.protocolHistory],
       };
     });
     setActiveTab('dashboard');
   };
 
   const handleDeleteProtocol = (id: string) => {
+    const nowIso = new Date().toISOString();
+    const target = activeUser.protocols.find((p) => p.id === id && !p.deletedAt);
+    if (!target) return;
+
+    updateActiveUser((u) => {
+      const current = u.protocols.find((p) => p.id === id && !p.deletedAt);
+      if (!current) return u;
+      const deletedProtocol: Protocol = {
+        ...current,
+        active: false,
+        deletedAt: nowIso,
+        updatedAt: nowIso,
+      };
+      const deletedEvent = createProtocolEvent({
+        protocol: deletedProtocol,
+        type: 'deleted',
+        summary: `Deleted protocol · ${formatNumber(current.doseAmount, 4)} ${current.doseUnit} (${formatScheduleLabel(current)})`,
+        snapshot: current,
+        timestamp: nowIso,
+      });
+      return {
+        ...u,
+        protocols: u.protocols.map((p) => (p.id === id ? deletedProtocol : p)),
+        protocolHistory: [deletedEvent, ...u.protocolHistory],
+      };
+    });
+
+    setUndoDeleteToast({
+      protocolId: target.id,
+      protocolName: target.name,
+      previousActive: target.active,
+    });
+  };
+
+  const handleRestoreProtocol = (id: string, restoreActive = false) => {
+    const nowIso = new Date().toISOString();
+    updateActiveUser((u) => {
+      const current = u.protocols.find((p) => p.id === id && Boolean(p.deletedAt));
+      if (!current) return u;
+      const restored: Protocol = {
+        ...current,
+        active: restoreActive,
+        deletedAt: undefined,
+        updatedAt: nowIso,
+      };
+      const event = createProtocolEvent({
+        protocol: restored,
+        type: 'restored',
+        summary: `Restored protocol (${restoreActive ? 'active' : 'paused'})`,
+        timestamp: nowIso,
+      });
+      return {
+        ...u,
+        protocols: u.protocols.map((p) => (p.id === id ? restored : p)),
+        protocolHistory: [event, ...u.protocolHistory],
+      };
+    });
+    setUndoDeleteToast((prev) => (prev?.protocolId === id ? null : prev));
+  };
+
+  const handlePermanentlyDeleteProtocol = (id: string) => {
     updateActiveUser((u) => ({
       ...u,
       protocols: u.protocols.filter((p) => p.id !== id),
@@ -453,22 +605,245 @@ export function App() {
   };
 
   const handleToggleProtocolActive = (id: string) => {
-    updateActiveUser((u) => ({
-      ...u,
-      protocols: u.protocols.map((p) =>
-        p.id === id ? { ...p, active: !p.active } : p
-      ),
-    }));
+    const nowIso = new Date().toISOString();
+    updateActiveUser((u) => {
+      const current = u.protocols.find((p) => p.id === id && !p.deletedAt);
+      if (!current) return u;
+      const nextActive = !current.active;
+      const updated: Protocol = { ...current, active: nextActive, updatedAt: nowIso };
+      const event = createProtocolEvent({
+        protocol: updated,
+        type: nextActive ? 'resumed' : 'paused',
+        summary: nextActive ? 'Resumed protocol' : 'Paused protocol',
+        timestamp: nowIso,
+      });
+      return {
+        ...u,
+        protocols: u.protocols.map((p) => (p.id === id ? updated : p)),
+        protocolHistory: [event, ...u.protocolHistory],
+      };
+    });
   };
 
-  const handleReconstituteNewVial = (id: string) => {
-    const todayKey = toLocalDateKey(new Date());
+  const handleConfirmReconstitution = (payload: ReconstituteVialPayload) => {
+    const nowIso = new Date().toISOString();
+    const newVialId = `vial-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const newFridgeId = `inv-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
+    updateActiveUser((u) => {
+      const proto = payload.protocolId
+        ? u.protocols.find((p) => p.id === payload.protocolId && !p.deletedAt)
+        : undefined;
+      const source = payload.sourceInventoryItemId
+        ? u.inventory.find((it) => it.id === payload.sourceInventoryItemId)
+        : undefined;
+
+      // Guard against stale quantity (e.g., double tap or concurrent sync removing last vial)
+      if (payload.sourceInventoryItemId && (!source || source.quantity <= 0)) {
+        return u;
+      }
+      if (!proto && !source) return u;
+
+      const diluent = payload.diluentInventoryItemId
+        ? u.inventory.find((it) => it.id === payload.diluentInventoryItemId)
+        : undefined;
+
+      let nextInventory = u.inventory;
+      let createdFridgeId: string | undefined;
+
+      if (source) {
+        nextInventory = nextInventory.map((it) =>
+          it.id === source.id ? { ...it, quantity: it.quantity - 1, updatedAt: nowIso } : it
+        );
+        createdFridgeId = newFridgeId;
+        const fridgeItem: InventoryItem = {
+          id: newFridgeId,
+          name: proto ? proto.name : source.name,
+          form: 'reconstituted',
+          location: 'fridge',
+          quantity: 1,
+          strengthAmount: payload.vialQuantityMg,
+          strengthUnit: 'mg',
+          batchNumber: source.batchNumber,
+          vendor: source.vendor,
+          expirationDate: source.expirationDate,
+          reconstitutedDate: payload.reconstitutedDate,
+          bacWaterMl: payload.bacWaterMl,
+          sourceItemId: source.id,
+          protocolId: proto?.id,
+          status: 'active',
+          notes:
+            payload.notes ||
+            `Pulled from ${source.location} on ${payload.reconstitutedDate} (${payload.bacWaterMl} mL BAC)`,
+          updatedAt: nowIso,
+        };
+        nextInventory = [fridgeItem, ...nextInventory];
+      }
+
+      let nextVialHistory = u.vialHistory;
+      let nextProtocols = u.protocols;
+      let nextProtocolHistory = u.protocolHistory;
+
+      const newVialRecord: VialRecord = {
+        id: newVialId,
+        protocolId: proto?.id,
+        protocolName: proto?.name ?? source?.name ?? 'Unlinked Vial',
+        sourceInventoryItemId: source?.id,
+        fridgeInventoryItemId: createdFridgeId,
+        diluentInventoryItemId: diluent?.id,
+        diluentName: diluent?.name,
+        vialQuantityMg: payload.vialQuantityMg,
+        bacWaterMl: payload.bacWaterMl,
+        concentrationMgPerMl: payload.vialQuantityMg / payload.bacWaterMl,
+        batchNumber: source?.batchNumber,
+        vendor: source?.vendor,
+        expirationDate: source?.expirationDate,
+        reconstitutedDate: payload.reconstitutedDate,
+        reconstitutedAt: nowIso,
+        notes: payload.notes,
+      };
+
+      if (proto) {
+        if (payload.previousVialAction === 'finish') {
+          const oldFridgeId = proto.activeInventoryItemId;
+          const nextOldStatus: InventoryItemStatus =
+            payload.previousVialEndReason === 'expired'
+              ? 'expired'
+              : payload.previousVialEndReason === 'discarded'
+                ? 'discarded'
+                : 'finished';
+
+          if (oldFridgeId) {
+            nextInventory = nextInventory.map((it) =>
+              it.id === oldFridgeId ? { ...it, status: nextOldStatus, updatedAt: nowIso } : it
+            );
+          }
+
+          nextVialHistory = nextVialHistory.map((v) => {
+            const isActiveForProto = proto.activeVialId
+              ? v.id === proto.activeVialId
+              : v.protocolId === proto.id && !v.endedAt;
+            if (!isActiveForProto || v.endedAt) return v;
+            return {
+              ...v,
+              endedAt: nowIso,
+              endReason: payload.previousVialEndReason,
+            };
+          });
+        }
+
+        const calc = calculateReconstitution({
+          vialQuantity: payload.vialQuantityMg,
+          vialUnit: 'mg',
+          bacWaterMl: payload.bacWaterMl,
+          desiredDose: proto.doseAmount,
+          doseUnit: proto.doseUnit,
+          syringeSize: proto.syringeSize,
+        });
+
+        const updatedProto: Protocol = {
+          ...proto,
+          vialQuantityMg: payload.vialQuantityMg,
+          remainingMg: payload.vialQuantityMg,
+          bacWaterMl: payload.bacWaterMl,
+          syringeUnits: calc.valid ? Number(calc.syringeUnits.toFixed(2)) : proto.syringeUnits,
+          volumeMl: calc.valid ? Number(calc.volumeToDrawMl.toFixed(4)) : proto.volumeMl,
+          reconstitutedDate: payload.reconstitutedDate,
+          reconstitutedAt: nowIso,
+          activeVialId: newVialId,
+          activeInventoryItemId: createdFridgeId,
+          activeBatchNumber: source?.batchNumber,
+          updatedAt: nowIso,
+        };
+
+        nextProtocols = nextProtocols.map((p) => (p.id === proto.id ? updatedProto : p));
+
+        const lotText = source?.batchNumber ? ` · Lot ${source.batchNumber}` : '';
+        const sourceText = source ? ' (pulled from Storage)' : '';
+        const drawText =
+          calc.valid && Math.abs(calc.syringeUnits - proto.syringeUnits) > 0.05
+            ? ` · Draw ${formatNumber(proto.syringeUnits, 1)} → ${formatNumber(calc.syringeUnits, 1)} IU`
+            : '';
+
+        const reconEvent = createProtocolEvent({
+          protocol: updatedProto,
+          type: 'vial_reconstituted',
+          summary: `Reconstituted ${formatNumber(payload.vialQuantityMg, 3)} mg with ${formatNumber(payload.bacWaterMl, 2)} mL BAC${lotText}${sourceText}${drawText}`,
+          timestamp: nowIso,
+        });
+        nextProtocolHistory = [reconEvent, ...nextProtocolHistory];
+      }
+
+      nextVialHistory = [newVialRecord, ...nextVialHistory];
+
+      return {
+        ...u,
+        inventory: nextInventory,
+        protocols: nextProtocols,
+        vialHistory: nextVialHistory,
+        protocolHistory: nextProtocolHistory,
+      };
+    });
+  };
+
+  const handleEndVial = (vialId: string, endReason: VialEndReason) => {
+    const nowIso = new Date().toISOString();
+    const nextItemStatus: InventoryItemStatus =
+      endReason === 'expired'
+        ? 'expired'
+        : endReason === 'discarded'
+          ? 'discarded'
+          : 'finished';
+
+    updateActiveUser((u) => {
+      const target = u.vialHistory.find((v) => v.id === vialId);
+      if (!target || target.endedAt) return u;
+
+      return {
+        ...u,
+        vialHistory: u.vialHistory.map((v) =>
+          v.id === vialId ? { ...v, endedAt: nowIso, endReason } : v
+        ),
+        inventory: target.fridgeInventoryItemId
+          ? u.inventory.map((it) =>
+              it.id === target.fridgeInventoryItemId
+                ? { ...it, status: nextItemStatus, updatedAt: nowIso }
+                : it
+            )
+          : u.inventory,
+        protocols:
+          target.protocolId
+            ? u.protocols.map((p) =>
+                p.id === target.protocolId && p.activeVialId === vialId
+                  ? { ...p, remainingMg: 0, updatedAt: nowIso }
+                  : p
+              )
+            : u.protocols,
+      };
+    });
+  };
+
+  const handleEndFridgeInventoryItem = (item: InventoryItem, endReason: VialEndReason) => {
+    const nowIso = new Date().toISOString();
+    const nextItemStatus: InventoryItemStatus =
+      endReason === 'expired'
+        ? 'expired'
+        : endReason === 'discarded'
+          ? 'discarded'
+          : 'finished';
+
     updateActiveUser((u) => ({
       ...u,
+      inventory: u.inventory.map((it) =>
+        it.id === item.id ? { ...it, status: nextItemStatus, updatedAt: nowIso } : it
+      ),
+      vialHistory: u.vialHistory.map((v) =>
+        v.fridgeInventoryItemId === item.id && !v.endedAt
+          ? { ...v, endedAt: nowIso, endReason }
+          : v
+      ),
       protocols: u.protocols.map((p) =>
-        p.id === id
-          ? { ...p, remainingMg: p.vialQuantityMg, reconstitutedDate: todayKey }
-          : p
+        p.activeInventoryItemId === item.id ? { ...p, remainingMg: 0, updatedAt: nowIso } : p
       ),
     }));
   };
@@ -512,6 +887,8 @@ export function App() {
       timestamp,
       slotIndex,
       ...scheduledDateKeyField(scheduledDateKey, timestamp),
+      ...(protocol.activeVialId ? { vialId: protocol.activeVialId } : {}),
+      ...(protocol.activeBatchNumber ? { batchNumber: protocol.activeBatchNumber } : {}),
       notes,
     };
 
@@ -525,8 +902,8 @@ export function App() {
         logs: [newLog, ...u.logs],
         protocols: u.protocols.map((p) => {
           if (p.id !== protocol.id) return p;
-          // Only deduct from the current vial if the logged dose is on/after its reconstitution date
-          if (logDateKey < p.reconstitutedDate) return p;
+          // Only deduct from the current vial if the logged dose belongs to it
+          if (!belongsToCurrentVial(newLog.vialId, logDateKey, p)) return p;
           return {
             ...p,
             remainingMg: Math.max(0, Number((p.remainingMg - doseMg).toFixed(6))),
@@ -554,6 +931,8 @@ export function App() {
       slotIndex: entry.slotIndex,
       ...scheduledDateKeyField(entry.scheduledDateKey, entry.timestamp),
       ...(entry.unscheduled ? { unscheduled: true } : {}),
+      ...(entry.protocol.activeVialId ? { vialId: entry.protocol.activeVialId } : {}),
+      ...(entry.protocol.activeBatchNumber ? { batchNumber: entry.protocol.activeBatchNumber } : {}),
       notes: entry.notes,
     }));
 
@@ -562,13 +941,13 @@ export function App() {
       const profileProtocolIds = new Set(u.protocols.map((p) => p.id));
       const profileLogs = newLogs.filter((l) => profileProtocolIds.has(l.protocolId));
       if (profileLogs.length === 0) return u;
-      // Sum deductions per protocol only for doses on/after that protocol's reconstitutedDate
+      // Sum deductions per protocol only for doses belonging to that protocol's current vial
       const deductions = new Map<string, number>();
       for (const entry of entries) {
         const proto = u.protocols.find((p) => p.id === entry.protocol.id);
         if (!proto) continue;
         const logDateKey = toLocalDateKey(new Date(entry.timestamp));
-        if (logDateKey < proto.reconstitutedDate) continue;
+        if (!belongsToCurrentVial(entry.protocol.activeVialId, logDateKey, proto)) continue;
         const doseMg = toMg(entry.doseAmount, entry.doseUnit);
         deductions.set(proto.id, (deductions.get(proto.id) ?? 0) + doseMg);
       }
@@ -602,7 +981,7 @@ export function App() {
         protocols: u.protocols.map((p) => {
           if (p.id !== target.protocolId) return p;
           // Only restore to the current vial if the deleted dose belonged to it
-          if (logDateKey < p.reconstitutedDate) return p;
+          if (!belongsToCurrentVial(target.vialId, logDateKey, p)) return p;
           return {
             ...p,
             remainingMg: Math.min(
@@ -738,41 +1117,6 @@ export function App() {
     }));
   };
 
-  const handlePullToFridge = (item: InventoryItem) => {
-    const todayKey = toLocalDateKey(new Date());
-    const nowIso = new Date().toISOString();
-    const fridgeId = `inv-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-
-    updateActiveUser((u) => {
-      // Check the latest quantity (not the one shown when the button was pressed), so a
-      // double tap or a sync landing in between can't pull more vials than are stored
-      const current = u.inventory.find((it) => it.id === item.id);
-      if (!current || current.quantity <= 0) return u;
-      const updated = u.inventory.map((it) =>
-        it.id === current.id ? { ...it, quantity: it.quantity - 1, updatedAt: nowIso } : it
-      );
-      const fridgeItem: InventoryItem = {
-        id: fridgeId,
-        name: current.name,
-        form: 'reconstituted',
-        location: 'fridge',
-        quantity: 1,
-        strengthAmount: current.strengthAmount,
-        strengthUnit: current.strengthUnit,
-        batchNumber: current.batchNumber,
-        vendor: current.vendor,
-        expirationDate: current.expirationDate,
-        reconstitutedDate: todayKey,
-        notes: `Pulled from freezer on ${todayKey}`,
-        updatedAt: nowIso,
-      };
-      return {
-        ...u,
-        inventory: [fridgeItem, ...updated],
-      };
-    });
-  };
-
   const handleClearActiveUserData = () => {
     updateActiveUser((u) => ({
       ...u,
@@ -781,6 +1125,8 @@ export function App() {
       disabledSites: [],
       inventory: [],
       doseAdjustments: [],
+      vialHistory: [],
+      protocolHistory: [],
       isSampleData: false,
     }));
   };
@@ -798,8 +1144,10 @@ export function App() {
         protocols: data.protocols,
         logs: data.logs,
         disabledSites: data.disabledSites,
-        // Legacy single-user backups carry no skip/defer data and replace all protocols
+        // Legacy single-user backups carry no skip/defer or history data and replace all protocols
         doseAdjustments: [],
+        vialHistory: [],
+        protocolHistory: [],
         isSampleData: false,
       }));
     }
@@ -809,6 +1157,14 @@ export function App() {
     setEditingProtocol(null);
     setCalculatorPrefill(prefill);
     setProtocolModalOpen(true);
+  };
+
+  const handleApplyCalculatorToProtocol = (values: {
+    vialQuantityMg: number;
+    bacWaterMl: number;
+    syringeSize: SyringeSize;
+  }) => {
+    setReconstituteContext({ initialValues: values });
   };
 
   return (
@@ -943,6 +1299,8 @@ export function App() {
             key={activeUser.id}
             protocols={activeUser.protocols}
             logs={activeUser.logs}
+            inventory={activeUser.inventory}
+            vialHistory={activeUser.vialHistory}
             disabledSites={activeUser.disabledSites}
             onOpenNewProtocol={() => {
               setEditingProtocol(null);
@@ -956,7 +1314,13 @@ export function App() {
             }}
             onDeleteProtocol={handleDeleteProtocol}
             onToggleProtocolActive={handleToggleProtocolActive}
-            onReconstituteNewVial={handleReconstituteNewVial}
+            onOpenReconstitute={(protocolId) =>
+              setReconstituteContext({ initialProtocolId: protocolId })
+            }
+            onOpenVialHistory={(protocolId) => {
+              setHistoryNavRequest({ tab: 'vials', protocolId, nonce: Date.now() });
+              setActiveTab('history');
+            }}
             doseAdjustments={activeUser.doseAdjustments}
             onOpenLogModal={(protocol, slotIndex, slotLabel, scheduledDateKey) =>
               setLogModalTarget({ protocol, slotIndex, slotLabel, scheduledDateKey })
@@ -969,7 +1333,11 @@ export function App() {
         )}
 
         {activeTab === 'calculator' && (
-          <CalculatorView onSaveToProtocol={handleSaveFromCalculator} />
+          <CalculatorView
+            hasProtocols={activeUser.protocols.some((p) => !p.deletedAt)}
+            onSaveToProtocol={handleSaveFromCalculator}
+            onApplyToProtocol={handleApplyCalculatorToProtocol}
+          />
         )}
 
         {activeTab === 'sites' && (
@@ -983,6 +1351,7 @@ export function App() {
         {activeTab === 'inventory' && (
           <InventoryView
             items={activeUser.inventory}
+            protocols={activeUser.protocols}
             onAddItem={() => {
               setEditingInventoryItem(null);
               setInventoryModalOpen(true);
@@ -993,7 +1362,10 @@ export function App() {
             }}
             onDeleteItem={handleDeleteInventoryItem}
             onAdjustQuantity={handleAdjustInventoryQuantity}
-            onPullToFridge={handlePullToFridge}
+            onOpenReconstitute={(item) =>
+              setReconstituteContext({ initialInventoryItemId: item.id })
+            }
+            onEndFridgeItem={handleEndFridgeInventoryItem}
           />
         )}
 
@@ -1002,11 +1374,55 @@ export function App() {
             protocols={activeUser.protocols}
             logs={activeUser.logs}
             doseAdjustments={activeUser.doseAdjustments}
+            vialHistory={activeUser.vialHistory}
+            protocolHistory={activeUser.protocolHistory}
             userName={activeUser.name}
+            navRequest={historyNavRequest}
             onDeleteLog={handleDeleteLog}
+            onEndVial={handleEndVial}
+            onRestoreProtocol={handleRestoreProtocol}
+            onPermanentlyDeleteProtocol={handlePermanentlyDeleteProtocol}
           />
         )}
       </main>
+
+      {/* Undo Delete Protocol Toast */}
+      {undoDeleteToast && (
+        <div className="fixed inset-x-0 bottom-20 md:bottom-6 z-40 px-4 pointer-events-none">
+          <div
+            role="status"
+            aria-live="polite"
+            className="pointer-events-auto mx-auto max-w-md flex items-center justify-between gap-3 rounded-2xl bg-slate-900 dark:bg-slate-800 border border-slate-700 text-white shadow-xl px-4 py-3 text-sm"
+          >
+            <span className="truncate">
+              Deleted <strong>{undoDeleteToast.protocolName}</strong>
+            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                id="btn-undo-delete-protocol"
+                type="button"
+                onClick={() =>
+                  handleRestoreProtocol(
+                    undoDeleteToast.protocolId,
+                    undoDeleteToast.previousActive
+                  )
+                }
+                className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-teal-500 hover:bg-teal-400 text-slate-950 text-xs font-semibold cursor-pointer"
+              >
+                <Undo2 className="w-3.5 h-3.5" /> Undo
+              </button>
+              <button
+                type="button"
+                onClick={() => setUndoDeleteToast(null)}
+                aria-label="Dismiss"
+                className="p-1 rounded-lg text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Subtle Clinical Disclaimer Footer */}
       <footer className="border-t border-slate-200/80 dark:border-slate-800/80 bg-white/60 dark:bg-slate-900/40 pb-20 md:pb-5">
@@ -1070,6 +1486,15 @@ export function App() {
         }}
         editingItem={editingInventoryItem}
         onSave={handleSaveInventoryItem}
+      />
+
+      <ReconstituteVialModal
+        isOpen={Boolean(reconstituteContext)}
+        onClose={() => setReconstituteContext(null)}
+        protocols={activeUser.protocols}
+        inventory={activeUser.inventory}
+        context={reconstituteContext}
+        onConfirm={handleConfirmReconstitution}
       />
 
       <LogDoseModal

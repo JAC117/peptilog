@@ -14,7 +14,13 @@ import { calculateReconstitution, formatNumber } from '../utils/calculations';
 import { SyringeGraphic } from './SyringeGraphic';
 
 interface CalculatorViewProps {
+  hasProtocols: boolean;
   onSaveToProtocol: (prefill: CalculatorPrefill) => void;
+  onApplyToProtocol: (values: {
+    vialQuantityMg: number;
+    bacWaterMl: number;
+    syringeSize: SyringeSize;
+  }) => void;
 }
 
 const SYRINGE_OPTIONS: Array<{ size: SyringeSize; label: string; units: number }> = [
@@ -30,7 +36,11 @@ const QUICK_PRESETS = [
   { label: '5mg + 2mL → 0.5mg', vial: 5, vialUnit: 'mg' as MassUnit, bac: 2, dose: 0.5, doseUnit: 'mg' as MassUnit, syringe: 1.0 as SyringeSize },
 ];
 
-export const CalculatorView: React.FC<CalculatorViewProps> = ({ onSaveToProtocol }) => {
+export const CalculatorView: React.FC<CalculatorViewProps> = ({
+  hasProtocols,
+  onSaveToProtocol,
+  onApplyToProtocol,
+}) => {
   const [vialQuantity, setVialQuantity] = useState<string>('5');
   const [vialUnit, setVialUnit] = useState<MassUnit>('mg');
   const [bacWaterMl, setBacWaterMl] = useState<string>('2');
@@ -61,6 +71,15 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({ onSaveToProtocol
       syringeSize,
       syringeUnits: Number(result.syringeUnits.toFixed(2)),
       volumeMl: Number(result.volumeToDrawMl.toFixed(4)),
+    });
+  };
+
+  const handleApply = () => {
+    if (!result.valid) return;
+    onApplyToProtocol({
+      vialQuantityMg: Number(result.vialMg.toFixed(4)),
+      bacWaterMl: parseFloat(bacWaterMl) || 2,
+      syringeSize,
     });
   };
 
@@ -243,18 +262,32 @@ export const CalculatorView: React.FC<CalculatorViewProps> = ({ onSaveToProtocol
             </div>
           </div>
 
-          {/* Save to Protocol Action */}
-          <button
-            id="btn-save-to-protocol"
-            type="button"
-            disabled={!result.valid}
-            onClick={handleSave}
-            className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:bg-slate-300 dark:disabled:bg-slate-700 text-white font-semibold text-sm shadow-xs transition-colors cursor-pointer disabled:cursor-not-allowed"
-          >
-            <PlusCircle className="w-4 h-4" />
-            <span>Save to Protocol</span>
-            <ArrowRight className="w-4 h-4" />
-          </button>
+          {/* Save / Apply Protocol Actions */}
+          <div className="space-y-2">
+            <button
+              id="btn-save-to-protocol"
+              type="button"
+              disabled={!result.valid}
+              onClick={handleSave}
+              className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:bg-slate-300 dark:disabled:bg-slate-700 text-white font-semibold text-sm shadow-xs transition-colors cursor-pointer disabled:cursor-not-allowed"
+            >
+              <PlusCircle className="w-4 h-4" />
+              <span>Save as New Protocol</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
+            {hasProtocols && (
+              <button
+                id="btn-apply-to-protocol"
+                type="button"
+                disabled={!result.valid}
+                onClick={handleApply}
+                className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl border border-teal-200 dark:border-teal-800/70 bg-teal-50/70 dark:bg-teal-950/35 hover:bg-teal-100 dark:hover:bg-teal-950/60 disabled:opacity-50 text-teal-800 dark:text-teal-200 font-semibold text-xs transition-colors cursor-pointer disabled:cursor-not-allowed"
+              >
+                <Beaker className="w-3.5 h-3.5" />
+                <span>Apply to Existing Protocol (New Vial)…</span>
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Right: Real-time Outputs & Dynamic Syringe Visual */}

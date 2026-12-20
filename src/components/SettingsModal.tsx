@@ -16,6 +16,7 @@ import { exportLogsAsIcs, exportScheduleAsIcs } from '../utils/calendar';
 import {
   exportLogsAsCsv,
   exportStateAsJson,
+  exportVialHistoryAsCsv,
   parseImportedJson,
   type ImportedData,
   type StorageMode,
@@ -203,6 +204,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                   <div className="text-xs text-slate-500 dark:text-slate-400">
                     Spreadsheet-ready history ({activeUser.logs.length} records)
+                  </div>
+                </div>
+              </div>
+              <span className="font-mono text-xs text-slate-400">.csv</span>
+            </button>
+
+            <button
+              id="btn-export-vials-csv"
+              type="button"
+              onClick={() => {
+                exportVialHistoryAsCsv(activeUser.vialHistory, activeUser.logs, activeUser.name);
+                setFeedback({
+                  type: 'success',
+                  text: `Exported ${activeUser.name}'s vial history as CSV.`,
+                });
+              }}
+              className="w-full flex items-center justify-between px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/50 hover:border-teal-500 transition-colors cursor-pointer"
+            >
+              <div className="flex items-center gap-3 text-left">
+                <FileSpreadsheet className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+                <div>
+                  <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    Export Vial History (CSV) · {activeUser.name}
+                  </div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400">
+                    Reconstituted vials, lots &amp; usage ({activeUser.vialHistory.length} records)
                   </div>
                 </div>
               </div>

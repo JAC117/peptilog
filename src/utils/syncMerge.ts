@@ -99,16 +99,32 @@ function mergeEntityList<T extends { id: string }>(
 }
 
 function mergeProtocol(b: Protocol, l: Protocol, r: Protocol): Protocol {
-  const localReset = l.reconstitutedDate !== b.reconstitutedDate;
-  const remoteReset = r.reconstitutedDate !== b.reconstitutedDate;
+  const localReset =
+    (l.activeVialId !== b.activeVialId && Boolean(l.activeVialId)) ||
+    l.reconstitutedDate !== b.reconstitutedDate;
+  const remoteReset =
+    (r.activeVialId !== b.activeVialId && Boolean(r.activeVialId)) ||
+    r.reconstitutedDate !== b.reconstitutedDate;
   // Combine vial deductions from both devices only while both still track the same vial
   const merged = mergeFields(b, l, r, localReset || remoteReset ? [] : ['remainingMg']);
+  const applyResetFrom = (winner: Protocol) => {
+    merged.reconstitutedDate = winner.reconstitutedDate;
+    merged.remainingMg = winner.remainingMg;
+    if (winner.reconstitutedAt !== undefined) merged.reconstitutedAt = winner.reconstitutedAt;
+    else delete merged.reconstitutedAt;
+    if (winner.activeVialId !== undefined) merged.activeVialId = winner.activeVialId;
+    else delete merged.activeVialId;
+    if (winner.activeInventoryItemId !== undefined) {
+      merged.activeInventoryItemId = winner.activeInventoryItemId;
+    } else delete merged.activeInventoryItemId;
+    if (winner.activeBatchNumber !== undefined) {
+      merged.activeBatchNumber = winner.activeBatchNumber;
+    } else delete merged.activeBatchNumber;
+  };
   if (localReset) {
-    merged.reconstitutedDate = l.reconstitutedDate;
-    merged.remainingMg = l.remainingMg;
+    applyResetFrom(l);
   } else if (remoteReset) {
-    merged.reconstitutedDate = r.reconstitutedDate;
-    merged.remainingMg = r.remainingMg;
+    applyResetFrom(r);
   }
   merged.remainingMg = Math.min(
     Math.max(0, merged.remainingMg),
@@ -153,6 +169,20 @@ function mergeUser(b: UserProfile, l: UserProfile, r: UserProfile): UserProfile 
       r.doseAdjustments ?? [],
       (bb, ll, rr) => mergeFields(bb, ll, rr),
       'append'
+    ),
+    vialHistory: mergeEntityList(
+      b.vialHistory ?? [],
+      l.vialHistory ?? [],
+      r.vialHistory ?? [],
+      (bb, ll, rr) => mergeFields(bb, ll, rr),
+      'prepend'
+    ),
+    protocolHistory: mergeEntityList(
+      b.protocolHistory ?? [],
+      l.protocolHistory ?? [],
+      r.protocolHistory ?? [],
+      (bb, ll, rr) => mergeFields(bb, ll, rr),
+      'prepend'
     ),
   };
 }

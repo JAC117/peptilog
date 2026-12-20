@@ -129,7 +129,7 @@ test('switching profile closes open dose dialogs and resets select mode', async 
   await expect(page.locator('#btn-select-doses')).toBeVisible();
 });
 
-test('a double tap on Pull 1 → Fridge never pulls more vials than are stored', async ({ browser }) => {
+test('a double tap on Pull 1 → Fridge confirm never pulls more vials than are stored', async ({ browser }) => {
   const name = uniqueName('Single Vial');
   await addToServer(browser, (users) => {
     const inventory = (users[0] as unknown as { inventory: Array<Record<string, unknown>> }).inventory;
@@ -148,18 +148,182 @@ test('a double tap on Pull 1 → Fridge never pulls more vials than are stored',
   await page.getByRole('button', { name: 'Storage' }).first().click();
 
   const card = page.locator('div', { hasText: name }).filter({ has: page.getByRole('button', { name: /Pull 1/ }) }).last();
-  // Both taps land before React re-renders (a fast double tap, or a sync arriving in between)
+  await card.getByRole('button', { name: /Pull 1/ }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+
+  // Both taps land before React re-renders (a fast double tap)
   await andWaitForSave(page, () =>
-    card.getByRole('button', { name: /Pull 1/ }).evaluate((el: HTMLElement) => {
+    page.locator('#btn-confirm-reconstitute').evaluate((el: HTMLElement) => {
       el.click();
       el.click();
     })
   );
 
-  const inventory = (await serverState(page)).users.flatMap(
-    (u) => (u as unknown as { inventory: Array<{ name: string; location: string; quantity: number }> }).inventory
+  const state = await serverState(page);
+  const inventory = state.users.flatMap(
+    (u) => (u as unknown as { inventory: Array<{ name: string; location: string; quantity: number; form: string }> }).inventory
   );
   const mine = inventory.filter((i) => i.name === name);
   expect(mine.filter((i) => i.location === 'fridge')).toHaveLength(1);
   expect(mine.find((i) => i.location === 'freezer')?.quantity).toBe(0);
+
+  // Fresh single reconstituted fridge vial must NOT show "Low Stock (1 left)"
+  const fridgeCard = page.locator('div', { hasText: name }).filter({ hasText: 'Reconstituted' }).last();
+  await expect(fridgeCard).toBeVisible();
+  await expect(fridgeCard).not.toContainText('Low Stock (1 left)');
+});
+
+test('reconstituting from a protocol links storage stock and records vial and protocol history', async ({ browser }) => {
+  const compound = uniqueName('ReconLink');
+  const protoId = `e2e-proto-${Math.floor(Math.random() * 1e9)}`;
+  const invId = `e2e-inv-${Math.floor(Math.random() * 1e9)}`;
+  const oldVialId = `e2e-vial-${Math.floor(Math.random() * 1e9)}`;
+  const day = futureDay(freshDayOffset(), 9);
+  const startDate = day.toISOString().slice(0, 10);
+
+  await addToServer(browser, (users) => {
+    const u = users[0] as unknown as {
+      protocols: Array<Record<string, unknown>>;
+      inventory: Array<Record<string, unknown>>;
+      vialHistory: Array<Record<string, unknown>>;
+    };
+    u.protocols.unshift({
+      id: protoId,
+      name: compound,
+      doseAmount: 250,
+      doseUnit: 'mcg',
+      syringeUnits: 10,
+      volumeMl: 0.1,
+      syringeSize: 0.5,
+      route: 'SubQ',
+      frequencyType: 'daily',
+      startDate,
+      vialQuantityMg: 5,
+      remainingMg: 0.25,
+      bacWaterMl: 2,
+      reconstitutedDate: startDate,
+      activeVialId: oldVialId,
+      active: true,
+      color: '#0d9488',
+    });
+    u.inventory.unshift({
+      id: invId,
+      name: `${compound} 5mg`,
+      form: 'lyophilized',
+      location: 'freezer',
+      quantity: 2,
+      strengthAmount: 5,
+      strengthUnit: 'mg',
+      batchNumber: 'LOT-42',
+      updatedAt: new Date().toISOString(),
+    });
+    u.vialHistory = [
+      {
+        id: oldVialId,
+        protocolId: protoId,
+        protocolName: compound,
+        vialQuantityMg: 5,
+        bacWaterMl: 2,
+        concentrationMgPerMl: 2.5,
+        reconstitutedDate: startDate,
+        reconstitutedAt: day.toISOString(),
+      },
+      ...(u.vialHistory ?? []),
+    ];
+  });
+
+  const page = await openDevice(browser, day);
+  const card = page
+    .locator('div', { hasText: compound })
+    .filter({ has: page.getByRole('button', { name: 'New Vial' }) })
+    .last();
+  await expect(card).toContainText('2 backup vials in Storage');
+  await card.getByRole('button', { name: 'New Vial' }).click();
+
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.locator('#recon-bac-ml').fill('2.5');
+  await expect(page.getByRole('dialog')).toContainText('12.5 IU');
+
+  await andWaitForSave(page, () => page.locator('#btn-confirm-reconstitute').click());
+
+  const user = (await serverState(page)).users[0] as unknown as {
+    protocols: Array<{ id: string; remainingMg: number; bacWaterMl: number; syringeUnits: number; activeVialId: string; activeBatchNumber?: string }>;
+    inventory: Array<{ id: string; form: string; quantity: number; protocolId?: string; status?: string }>;
+    vialHistory: Array<{ id: string; protocolId?: string; endedAt?: string; endReason?: string; batchNumber?: string }>;
+    protocolHistory: Array<{ protocolId: string; type: string }>;
+  };
+  const updatedProto = user.protocols.find((p) => p.id === protoId)!;
+  expect(updatedProto.remainingMg).toBe(5);
+  expect(updatedProto.bacWaterMl).toBe(2.5);
+  expect(updatedProto.syringeUnits).toBe(12.5);
+  expect(updatedProto.activeBatchNumber).toBe('LOT-42');
+  expect(updatedProto.activeVialId).not.toBe(oldVialId);
+
+  expect(user.inventory.find((i) => i.id === invId)?.quantity).toBe(1);
+  expect(user.inventory.some((i) => i.form === 'reconstituted' && i.protocolId === protoId && i.status === 'active')).toBe(true);
+
+  const oldVial = user.vialHistory.find((v) => v.id === oldVialId)!;
+  expect(oldVial.endedAt).toBeTruthy();
+  const newVial = user.vialHistory.find((v) => v.id === updatedProto.activeVialId)!;
+  expect(newVial.batchNumber).toBe('LOT-42');
+  expect(user.protocolHistory.some((e) => e.protocolId === protoId && e.type === 'vial_reconstituted')).toBe(true);
+});
+
+test('deleting a protocol supports Undo toast and restoring from History → Protocols', async ({ browser }) => {
+  const name = uniqueName('UndoProto');
+  const protoId = `e2e-del-${Math.floor(Math.random() * 1e9)}`;
+  const day = futureDay(freshDayOffset(), 9);
+  const startDate = day.toISOString().slice(0, 10);
+
+  await addToServer(browser, (users) => {
+    const u = users[0] as unknown as {
+      protocols: Array<Record<string, unknown>>;
+    };
+    u.protocols.unshift({
+      id: protoId,
+      name,
+      doseAmount: 250,
+      doseUnit: 'mcg',
+      syringeUnits: 10,
+      volumeMl: 0.1,
+      syringeSize: 0.5,
+      route: 'SubQ',
+      frequencyType: 'daily',
+      startDate,
+      vialQuantityMg: 5,
+      remainingMg: 5,
+      bacWaterMl: 2,
+      reconstitutedDate: startDate,
+      active: true,
+      color: '#0284c7',
+    });
+  });
+
+  const page = await openDevice(browser, day);
+  const deleteBtn = () =>
+    page
+      .locator('div', { hasText: name })
+      .filter({ has: page.getByTitle('Delete protocol') })
+      .last()
+      .getByTitle('Delete protocol');
+
+  // 1) Delete and undo via toast (restores active)
+  await andWaitForSave(page, () => deleteBtn().click());
+  await expect(page.locator('#btn-undo-delete-protocol')).toBeVisible();
+  await andWaitForSave(page, () => page.locator('#btn-undo-delete-protocol').click());
+  await expect(deleteBtn()).toBeVisible();
+
+  // 2) Delete again and restore from History → Protocols → Recently Deleted
+  await andWaitForSave(page, () => deleteBtn().click());
+  await page.getByRole('button', { name: 'History' }).first().click();
+  await page.locator('#history-tab-protocols').click();
+  await expect(page.getByText(name).first()).toBeVisible();
+  await andWaitForSave(page, () => page.getByRole('button', { name: 'Restore Active' }).first().click());
+
+  const restored = (await serverState(page)).users[0].protocols.find((p) => p.id === protoId) as {
+    active: boolean;
+    deletedAt?: string;
+  };
+  expect(restored.active).toBe(true);
+  expect(restored.deletedAt).toBeUndefined();
 });

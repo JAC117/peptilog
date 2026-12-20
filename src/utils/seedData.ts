@@ -17,6 +17,12 @@ export function createSeedData(): AppState {
 
   const bpcId = 'proto-bpc157-sample';
   const ipaId = 'proto-ipamorelin-sample';
+  const bpcVialId = 'vial-bpc157-active-sample';
+  const bpcPrevVialId = 'vial-bpc157-prev-sample';
+  const ipaVialId = 'vial-ipa-active-sample';
+  const bpcReconIso = daysAgoDate(11, 8).toISOString();
+  const ipaReconIso = daysAgoDate(30, 8).toISOString();
+  const createdIso = daysAgoDate(14, 8).toISOString();
 
   const protocols: Protocol[] = [
     {
@@ -34,9 +40,14 @@ export function createSeedData(): AppState {
       remainingMg: 1.25, // 5 doses remaining
       bacWaterMl: 2.0,
       reconstitutedDate: reconBpc,
+      reconstitutedAt: bpcReconIso,
+      activeVialId: bpcVialId,
+      activeBatchNumber: 'BPC-2609',
       active: true,
       notes: '250 mcg AM & PM SubQ. Fasted 30m before breakfast and before bed.',
       color: '#0d9488',
+      createdAt: createdIso,
+      updatedAt: bpcReconIso,
     },
     {
       id: ipaId,
@@ -55,9 +66,14 @@ export function createSeedData(): AppState {
       remainingMg: 0.6, // 3 doses remaining (triggers low vial alert too!)
       bacWaterMl: 2.0,
       reconstitutedDate: reconIpa,
+      reconstitutedAt: ipaReconIso,
+      activeVialId: ipaVialId,
+      activeBatchNumber: 'IPA-2604',
       active: true,
       notes: '5 days on / 2 days off. Administer pre-sleep, at least 2h post-meal.',
       color: '#0284c7',
+      createdAt: createdIso,
+      updatedAt: ipaReconIso,
     },
   ];
 
@@ -127,6 +143,8 @@ export function createSeedData(): AppState {
       siteId: entry.siteId,
       timestamp: daysAgoDate(entry.daysAgo, entry.hour, entry.minute).toISOString(),
       slotIndex: entry.slotIndex,
+      vialId: p.activeVialId,
+      batchNumber: p.activeBatchNumber,
       notes: entry.notes,
     };
   });
@@ -182,6 +200,83 @@ export function createSeedData(): AppState {
     },
   ];
 
+  const vialHistory: AppState['users'][number]['vialHistory'] = [
+    {
+      id: bpcVialId,
+      protocolId: bpcId,
+      protocolName: 'BPC-157',
+      sourceInventoryItemId: 'inv-bpc157-sample',
+      diluentInventoryItemId: 'inv-bac-sample',
+      diluentName: 'Bacteriostatic Water (0.9% BA)',
+      vialQuantityMg: 5,
+      bacWaterMl: 2,
+      concentrationMgPerMl: 2.5,
+      batchNumber: 'BPC-2609',
+      vendor: 'Peptide Sciences',
+      expirationDate: futureDate(420),
+      reconstitutedDate: reconBpc,
+      reconstitutedAt: bpcReconIso,
+    },
+    {
+      id: ipaVialId,
+      protocolId: ipaId,
+      protocolName: 'Ipamorelin',
+      sourceInventoryItemId: 'inv-ipa-sample',
+      diluentInventoryItemId: 'inv-bac-sample',
+      diluentName: 'Bacteriostatic Water (0.9% BA)',
+      vialQuantityMg: 5,
+      bacWaterMl: 2,
+      concentrationMgPerMl: 2.5,
+      batchNumber: 'IPA-2604',
+      vendor: 'Peptide Sciences',
+      expirationDate: futureDate(22),
+      reconstitutedDate: reconIpa,
+      reconstitutedAt: ipaReconIso,
+    },
+    {
+      id: bpcPrevVialId,
+      protocolId: bpcId,
+      protocolName: 'BPC-157',
+      vialQuantityMg: 5,
+      bacWaterMl: 2,
+      concentrationMgPerMl: 2.5,
+      batchNumber: 'BPC-2511',
+      vendor: 'Peptide Sciences',
+      reconstitutedDate: toLocalDateKey(daysAgoDate(32, 8)),
+      reconstitutedAt: daysAgoDate(32, 8).toISOString(),
+      endedAt: bpcReconIso,
+      endReason: 'finished',
+      notes: 'Previous vial finished cleanly.',
+    },
+  ];
+
+  const protocolHistory: AppState['users'][number]['protocolHistory'] = [
+    {
+      id: 'pevt-bpc-recon-sample',
+      protocolId: bpcId,
+      protocolName: 'BPC-157',
+      type: 'vial_reconstituted',
+      timestamp: bpcReconIso,
+      summary: 'Reconstituted 5 mg vial with 2 mL BAC water (lot BPC-2609)',
+    },
+    {
+      id: 'pevt-ipa-created-sample',
+      protocolId: ipaId,
+      protocolName: 'Ipamorelin',
+      type: 'created',
+      timestamp: createdIso,
+      summary: 'Created protocol · 200 mcg (5d On / 2d Off · SubQ)',
+    },
+    {
+      id: 'pevt-bpc-created-sample',
+      protocolId: bpcId,
+      protocolName: 'BPC-157',
+      type: 'created',
+      timestamp: createdIso,
+      summary: 'Created protocol · 250 mcg (Twice Daily · SubQ)',
+    },
+  ];
+
   const defaultUserId = 'user-default';
   return {
     users: [
@@ -194,6 +289,8 @@ export function createSeedData(): AppState {
         disabledSites: [],
         inventory,
         doseAdjustments: [],
+        vialHistory,
+        protocolHistory,
         isSampleData: true,
       },
     ],

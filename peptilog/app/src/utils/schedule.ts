@@ -28,11 +28,20 @@ export function daysBetweenDateKeys(startKey: string, endKey: string): number {
   return Math.round((dateKeyToUtcDay(endKey) - dateKeyToUtcDay(startKey)) / MS_PER_DAY);
 }
 
+export const RECONSTITUTION_MAX_DAYS = 28;
+
+export function isReconstitutionExpired(
+  reconstitutedDate: string,
+  todayKey: string = toLocalDateKey(new Date())
+): boolean {
+  return Math.max(0, daysBetweenDateKeys(reconstitutedDate, todayKey)) > RECONSTITUTION_MAX_DAYS;
+}
+
 /**
  * Returns number of doses scheduled for a protocol on a specific YYYY-MM-DD date.
  */
 export function getScheduledDoseCount(protocol: Protocol, dateKey: string): number {
-  if (!protocol.active) return 0;
+  if (!protocol.active || protocol.deletedAt) return 0;
   const daysSinceStart = daysBetweenDateKeys(protocol.startDate, dateKey);
   if (daysSinceStart < 0) return 0;
 
@@ -265,7 +274,7 @@ export function getVialStatus(protocol: Protocol, todayKey: string = toLocalDate
       ? Math.max(0, Math.min(100, (protocol.remainingMg / protocol.vialQuantityMg) * 100))
       : 0;
   const vialAgeDays = Math.max(0, daysBetweenDateKeys(protocol.reconstitutedDate, todayKey));
-  const isExpired = vialAgeDays > 28;
+  const isExpired = vialAgeDays > RECONSTITUTION_MAX_DAYS;
   const isLow = remainingDoses <= 3 || remainingPercent <= 20;
 
   return {
@@ -288,7 +297,7 @@ export function computeAdherenceStreak(
   today: Date = new Date(),
   adjustments: DoseAdjustment[] = []
 ): { streakDays: number; adherence30d: number } {
-  const activeProtocols = protocols.filter((p) => p.active);
+  const activeProtocols = protocols.filter((p) => p.active && !p.deletedAt);
   if (activeProtocols.length === 0) {
     return { streakDays: 0, adherence30d: 0 };
   }

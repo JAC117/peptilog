@@ -42,9 +42,21 @@ export interface Protocol {
   remainingMg: number;
   bacWaterMl: number;
   reconstitutedDate: string; // YYYY-MM-DD
+  /** ISO 8601 timestamp of the latest reconstitution (disambiguates same-day vial swaps). */
+  reconstitutedAt?: string;
+  /** Unique ID of the currently active reconstituted vial (matches VialRecord.id and DoseLog.vialId). */
+  activeVialId?: string;
+  /** Optional link to the active reconstituted InventoryItem in cold storage. */
+  activeInventoryItemId?: string;
+  /** Cached lot/batch number of the active vial for display & log stamping. */
+  activeBatchNumber?: string;
   active: boolean;
   notes?: string;
   color: string;
+  createdAt?: string; // ISO 8601
+  updatedAt?: string; // ISO 8601
+  /** Set when soft-deleted so the protocol can be restored from Protocol History. */
+  deletedAt?: string; // ISO 8601
 }
 
 export interface DoseLog {
@@ -63,6 +75,10 @@ export interface DoseLog {
   scheduledDateKey?: string;
   /** An extra dose taken on purpose outside the schedule: never counts toward a scheduled slot. */
   unscheduled?: boolean;
+  /** ID of the reconstituted vial (VialRecord.id) this dose was drawn from. */
+  vialId?: string;
+  /** Snapshot of the vial's batch/lot number at log time. */
+  batchNumber?: string;
   notes?: string;
 }
 
@@ -89,6 +105,7 @@ export interface DoseAdjustment {
 export type StorageLocation = 'freezer' | 'fridge' | 'room_temp';
 export type InventoryForm = 'lyophilized' | 'reconstituted' | 'diluent';
 export type InventoryUnit = 'mg' | 'mcg' | 'mL';
+export type InventoryItemStatus = 'active' | 'finished' | 'expired' | 'discarded';
 
 export interface InventoryItem {
   id: string;
@@ -102,8 +119,68 @@ export interface InventoryItem {
   vendor?: string;
   expirationDate?: string; // YYYY-MM-DD
   reconstitutedDate?: string; // YYYY-MM-DD
+  /** Diluent volume added when reconstituting this vial (mL). */
+  bacWaterMl?: number;
+  /** Source lyophilized InventoryItem ID when pulled from freezer/room-temp stock. */
+  sourceItemId?: string;
+  /** Optional link to the Protocol currently using this reconstituted vial. */
+  protocolId?: string;
+  /** Lifecycle status for reconstituted vials; omitted means 'active'. */
+  status?: InventoryItemStatus;
   notes?: string;
   updatedAt: string; // ISO 8601
+}
+
+export type VialEndReason = 'finished' | 'expired' | 'discarded' | 'replaced';
+
+export interface VialRecord {
+  id: string;
+  /** Linked protocol ID (omitted if reconstituted as an unlinked fridge vial). */
+  protocolId?: string;
+  protocolName: string;
+  sourceInventoryItemId?: string;
+  fridgeInventoryItemId?: string;
+  diluentInventoryItemId?: string;
+  diluentName?: string;
+  vialQuantityMg: number;
+  bacWaterMl: number;
+  concentrationMgPerMl: number;
+  batchNumber?: string;
+  vendor?: string;
+  expirationDate?: string; // YYYY-MM-DD
+  reconstitutedDate: string; // YYYY-MM-DD
+  reconstitutedAt: string; // ISO 8601
+  endedAt?: string; // ISO 8601
+  endReason?: VialEndReason;
+  notes?: string;
+}
+
+export type ProtocolEventType =
+  | 'created'
+  | 'updated'
+  | 'paused'
+  | 'resumed'
+  | 'vial_reconstituted'
+  | 'deleted'
+  | 'restored';
+
+export interface ProtocolFieldChange {
+  field: string;
+  label: string;
+  from: string;
+  to: string;
+}
+
+export interface ProtocolEvent {
+  id: string;
+  protocolId: string;
+  protocolName: string;
+  type: ProtocolEventType;
+  timestamp: string; // ISO 8601
+  summary: string;
+  changes?: ProtocolFieldChange[];
+  /** Snapshot captured on deletion for reference/audit. */
+  snapshot?: Protocol;
 }
 
 export interface UserProfile {
@@ -115,6 +192,8 @@ export interface UserProfile {
   disabledSites: InjectionZoneId[];
   inventory: InventoryItem[];
   doseAdjustments: DoseAdjustment[];
+  vialHistory: VialRecord[];
+  protocolHistory: ProtocolEvent[];
   isSampleData: boolean;
 }
 

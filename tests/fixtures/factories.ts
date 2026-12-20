@@ -68,6 +68,8 @@ export function makeUser(overrides: Partial<UserProfile> = {}): UserProfile {
     disabledSites: ['glute-l'],
     inventory: [makeInventoryItem()],
     doseAdjustments: [],
+    vialHistory: [],
+    protocolHistory: [],
     isSampleData: false,
     ...overrides,
   };

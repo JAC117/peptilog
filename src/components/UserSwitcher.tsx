@@ -183,7 +183,10 @@ export const UserSwitcher: React.FC<UserSwitcherProps> = ({
                               {isActive && <Check className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400 shrink-0" />}
                             </div>
                             <div className="text-[10px] text-slate-400">
-                              {u.protocols.length} {u.protocols.length === 1 ? 'protocol' : 'protocols'} · {u.logs.length} logs
+                              {(() => {
+                                const activeCount = u.protocols.filter((p) => !p.deletedAt).length;
+                                return `${activeCount} ${activeCount === 1 ? 'protocol' : 'protocols'} · ${u.logs.length} logs`;
+                              })()}
                             </div>
                           </div>
                         </button>

@@ -43,12 +43,15 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
   const [vendor, setVendor] = useState('');
   const [expirationDate, setExpirationDate] = useState('');
   const [reconstitutedDate, setReconstitutedDate] = useState(() => toLocalDateKey(new Date()));
+  const [bacWaterMl, setBacWaterMl] = useState('');
   const [notes, setNotes] = useState('');
+  const [strengthError, setStrengthError] = useState('');
 
   useEffect(() => {
     if (!isOpen) return;
     // Worked out here (not from render) so a form left open past midnight isn't reset
     const todayKey = toLocalDateKey(new Date());
+    setStrengthError('');
     if (editingItem) {
       setName(editingItem.name);
       setForm(editingItem.form);
@@ -60,6 +63,7 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
       setVendor(editingItem.vendor ?? '');
       setExpirationDate(editingItem.expirationDate ?? '');
       setReconstitutedDate(editingItem.reconstitutedDate ?? todayKey);
+      setBacWaterMl(editingItem.bacWaterMl !== undefined ? String(editingItem.bacWaterMl) : '');
       setNotes(editingItem.notes ?? '');
     } else {
       setName('');
@@ -72,6 +76,7 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
       setVendor('');
       setExpirationDate('');
       setReconstitutedDate(todayKey);
+      setBacWaterMl('');
       setNotes('');
     }
   }, [isOpen, editingItem]);
@@ -97,19 +102,29 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
+    const parsedStrength = parseFloat(strengthAmount);
+    if (!(parsedStrength > 0)) {
+      setStrengthError('Enter a strength or volume above 0.');
+      return;
+    }
+    const parsedBac = parseFloat(bacWaterMl);
     onSave({
       id: editingItem?.id,
       name: name.trim(),
       form,
       location,
       quantity: Math.max(0, parseInt(quantity, 10) || 0),
-      strengthAmount: Math.max(0, parseFloat(strengthAmount) || 0),
+      strengthAmount: parsedStrength,
       strengthUnit,
       batchNumber: batchNumber.trim() || undefined,
       vendor: vendor.trim() || undefined,
       expirationDate: expirationDate || undefined,
       reconstitutedDate:
         form === 'reconstituted' ? reconstitutedDate || toLocalDateKey(new Date()) : undefined,
+      bacWaterMl: form === 'reconstituted' && parsedBac > 0 ? parsedBac : undefined,
+      sourceItemId: editingItem?.sourceItemId,
+      protocolId: editingItem?.protocolId,
+      status: editingItem?.status,
       notes: notes.trim() || undefined,
     });
     onClose();
@@ -250,6 +265,11 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                   <option value="mL">mL</option>
                 </select>
               </div>
+              {strengthError && (
+                <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
+                  {strengthError}
+                </p>
+              )}
             </div>
           </div>
 
@@ -314,6 +334,24 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
               </div>
             )}
           </div>
+
+          {form === 'reconstituted' && (
+            <div className="space-y-1.5">
+              <label htmlFor="inv-bac" className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                BAC Water Added (mL)
+              </label>
+              <input
+                id="inv-bac"
+                type="number"
+                min="0"
+                step="0.1"
+                value={bacWaterMl}
+                onChange={(e) => setBacWaterMl(e.target.value)}
+                placeholder="e.g., 2.0 (Optional)"
+                className="w-full px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 font-mono text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-teal-500"
+              />
+            </div>
+          )}
 
           {/* Notes */}
           <div className="space-y-1.5">

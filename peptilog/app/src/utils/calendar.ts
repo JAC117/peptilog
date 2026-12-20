@@ -84,7 +84,7 @@ export function exportScheduleAsIcs(
   daysAhead = 60,
   doseAdjustments: DoseAdjustment[] = []
 ): number {
-  const activeProtocols = protocols.filter((p) => p.active);
+  const activeProtocols = protocols.filter((p) => p.active && !p.deletedAt);
   const adjustmentsById = new Map(doseAdjustments.map((a) => [a.id, a]));
   const now = new Date();
   const dtStamp = formatIcsUtc(now);

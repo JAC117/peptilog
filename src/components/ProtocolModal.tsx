@@ -306,6 +306,11 @@ export const ProtocolModal: React.FC<ProtocolModalProps> = ({
               <span>{calc.valid ? `${calc.totalDosesPerVial} doses/vial` : '—'}</span>
             </div>
           </div>
+          {editingProtocol && (
+            <p className="-mt-3 text-[11px] text-slate-500 dark:text-slate-400">
+              Reconstituting a fresh vial? Use <strong className="text-slate-700 dark:text-slate-200">New Vial</strong> on the protocol card to pull from Storage and keep vial history accurate.
+            </p>
+          )}
 
           {/* Route & Syringe Size */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

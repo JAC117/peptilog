@@ -7,7 +7,9 @@ import {
   Clock,
   Edit3,
   Flame,
+  FlaskConical,
   ListChecks,
+  Package,
   Pause,
   Play,
   Plus,
@@ -19,10 +21,18 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
-import type { DoseAdjustment, DoseLog, InjectionZoneId, Protocol } from '../types';
+import type {
+  DoseAdjustment,
+  DoseLog,
+  InjectionZoneId,
+  InventoryItem,
+  Protocol,
+  VialRecord,
+} from '../types';
 import type { SkipDoseTarget } from './SkipDoseModal';
 import { BatchLogSheet, type BatchLogEntry, type BatchLogItem } from './BatchLogSheet';
 import { formatNumber } from '../utils/calculations';
+import { getBackupVialSummary } from '../utils/reconstitution';
 import {
   computeAdherenceStreak,
   formatRelativeDayTime,
@@ -31,6 +41,7 @@ import {
   getDailyChecklist,
   getVialStatus,
   isChecklistItemDue,
+  RECONSTITUTION_MAX_DAYS,
   toLocalDateKey,
   type ChecklistItem,
 } from '../utils/schedule';
@@ -65,13 +76,16 @@ const CircleCheckbox: React.FC<{
 interface DashboardViewProps {
   protocols: Protocol[];
   logs: DoseLog[];
+  inventory: InventoryItem[];
+  vialHistory: VialRecord[];
   doseAdjustments: DoseAdjustment[];
   disabledSites: InjectionZoneId[];
   onOpenNewProtocol: () => void;
   onEditProtocol: (protocol: Protocol) => void;
   onDeleteProtocol: (id: string) => void;
   onToggleProtocolActive: (id: string) => void;
-  onReconstituteNewVial: (id: string) => void;
+  onOpenReconstitute: (protocolId: string) => void;
+  onOpenVialHistory: (protocolId: string) => void;
   onOpenLogModal: (
     protocol: Protocol,
     slotIndex?: number,
@@ -87,13 +101,16 @@ interface DashboardViewProps {
 export const DashboardView: React.FC<DashboardViewProps> = ({
   protocols,
   logs,
+  inventory,
+  vialHistory,
   doseAdjustments,
   disabledSites,
   onOpenNewProtocol,
   onEditProtocol,
   onDeleteProtocol,
   onToggleProtocolActive,
-  onReconstituteNewVial,
+  onOpenReconstitute,
+  onOpenVialHistory,
   onOpenLogModal,
   onOpenSkipDialog,
   onUndoDoseAdjustment,
@@ -103,9 +120,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const today = useCurrentDate();
   const todayKey = toLocalDateKey(today);
 
+  const visibleProtocols = useMemo(
+    () => protocols.filter((p) => !p.deletedAt),
+    [protocols]
+  );
+
   const checklist = useMemo(
-    () => getDailyChecklist(protocols, logs, doseAdjustments, todayKey),
-    [protocols, logs, doseAdjustments, todayKey]
+    () => getDailyChecklist(visibleProtocols, logs, doseAdjustments, todayKey),
+    [visibleProtocols, logs, doseAdjustments, todayKey]
   );
 
   // Doses still expected today: logged, pending, or deferred to later today
@@ -120,8 +142,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   ].filter(Boolean);
 
   const { streakDays, adherence30d } = useMemo(
-    () => computeAdherenceStreak(protocols, logs, today, doseAdjustments),
-    [protocols, logs, today, doseAdjustments]
+    () => computeAdherenceStreak(visibleProtocols, logs, today, doseAdjustments),
+    [visibleProtocols, logs, today, doseAdjustments]
   );
 
   const slotLabelFor = (item: ChecklistItem) =>
@@ -149,7 +171,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const extraKeyOf = (protocolId: string) => `extra|${protocolId}`;
 
   const dueItems = checklist.filter(isChecklistItemDue);
-  const activeProtocols = protocols.filter((p) => p.active);
+  const activeProtocols = visibleProtocols.filter((p) => p.active);
   const extraProtocols = extraProtocolIds
     .map((id) => activeProtocols.find((p) => p.id === id))
     .filter((p): p is Protocol => Boolean(p));
@@ -252,28 +274,58 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     [logs, disabledSites]
   );
 
+  const backupByProtocolId = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof getBackupVialSummary>>();
+    for (const p of visibleProtocols) {
+      map.set(p.id, getBackupVialSummary(inventory, p.name, todayKey));
+    }
+    return map;
+  }, [visibleProtocols, inventory, todayKey]);
+
+  const vialCountByProtocolId = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const v of vialHistory) {
+      if (v.protocolId) map.set(v.protocolId, (map.get(v.protocolId) ?? 0) + 1);
+    }
+    return map;
+  }, [vialHistory]);
+
   const vialAlerts = useMemo(() => {
-    const alerts: Array<{ protocol: Protocol; reason: string; severity: 'warn' | 'danger' }> = [];
-    for (const p of protocols) {
+    const alerts: Array<{
+      protocol: Protocol;
+      reason: string;
+      stockNote: string;
+      severity: 'warn' | 'danger';
+    }> = [];
+    for (const p of visibleProtocols) {
       if (!p.active) continue;
       const vs = getVialStatus(p, todayKey);
+      const backup = backupByProtocolId.get(p.id);
+      const stockNote =
+        backup && backup.count > 0
+          ? `${backup.count} backup ${backup.count === 1 ? 'vial' : 'vials'} in Storage${
+              backup.earliestExpiration ? ` (earliest exp ${backup.earliestExpiration})` : ''
+            }`
+          : 'No backup vials in Storage';
       if (vs.isExpired) {
         alerts.push({
           protocol: p,
-          reason: `Vial reconstituted ${vs.vialAgeDays} days ago (>28-day guideline). Consider replacing.`,
+          reason: `Vial reconstituted ${vs.vialAgeDays} days ago (>${RECONSTITUTION_MAX_DAYS}-day guideline).`,
+          stockNote,
           severity: 'danger',
         });
       }
       if (vs.isLow) {
         alerts.push({
           protocol: p,
-          reason: `Low vial inventory: ${vs.remainingDoses} ${vs.remainingDoses === 1 ? 'dose' : 'doses'} (${formatNumber(p.remainingMg, 2)} mg) remaining.`,
+          reason: `Low vial: ${vs.remainingDoses} ${vs.remainingDoses === 1 ? 'dose' : 'doses'} (${formatNumber(p.remainingMg, 2)} mg) left.`,
+          stockNote,
           severity: 'warn',
         });
       }
     }
     return alerts;
-  }, [protocols, todayKey]);
+  }, [visibleProtocols, todayKey, backupByProtocolId]);
 
   const formattedDate = today.toLocaleDateString(undefined, {
     weekday: 'long',
@@ -393,12 +445,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <div className="flex items-start sm:items-center gap-2.5">
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 sm:mt-0" />
                 <div>
-                  <span className="font-semibold">{alert.protocol.name}:</span> {alert.reason}
+                  <span className="font-semibold">{alert.protocol.name}:</span> {alert.reason}{' '}
+                  <span className="opacity-80">{alert.stockNote}.</span>
                 </div>
               </div>
               <button
                 type="button"
-                onClick={() => onReconstituteNewVial(alert.protocol.id)}
+                onClick={() => onOpenReconstitute(alert.protocol.id)}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/80 dark:bg-slate-900/70 border border-current/20 font-semibold hover:bg-white dark:hover:bg-slate-900 transition-colors shrink-0 self-start sm:self-auto cursor-pointer"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
@@ -766,11 +819,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       <section className="space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-            Protocols &amp; Vial Inventory ({protocols.length})
+            Protocols &amp; Vial Inventory ({visibleProtocols.length})
           </h2>
         </div>
 
-        {protocols.length === 0 ? (
+        {visibleProtocols.length === 0 ? (
           <div className="bg-white dark:bg-slate-900 border border-dashed border-slate-300 dark:border-slate-700 rounded-2xl p-10 text-center space-y-3">
             <p className="text-sm text-slate-500 dark:text-slate-400">
               No peptide protocols configured yet.
@@ -785,8 +838,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {protocols.map((p) => {
+            {visibleProtocols.map((p) => {
               const vs = getVialStatus(p, todayKey);
+              const backup = backupByProtocolId.get(p.id);
+              const vialCount = vialCountByProtocolId.get(p.id) ?? 0;
               return (
                 <div
                   key={p.id}
@@ -846,9 +901,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           style={{ width: `${vs.remainingPercent}%` }}
                         />
                       </div>
-                      <div className="flex items-center justify-between text-[11px] text-slate-400">
+                      <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-400">
                         <span className="font-mono">
                           {formatNumber(p.remainingMg, 2)} mg left
+                          {p.activeBatchNumber ? ` · Lot ${p.activeBatchNumber}` : ''}
                         </span>
                         <span
                           className={`inline-flex items-center gap-1 ${
@@ -856,8 +912,33 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           }`}
                         >
                           <Clock className="w-3 h-3" />
-                          Reconstituted {vs.vialAgeDays}d ago {vs.isExpired ? '(>28d)' : ''}
+                          Reconstituted {vs.vialAgeDays}d ago {vs.isExpired ? `(>${RECONSTITUTION_MAX_DAYS}d)` : ''}
                         </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[11px]">
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border ${
+                            backup && backup.count > 0
+                              ? 'bg-sky-50 dark:bg-sky-950/40 border-sky-200 dark:border-sky-800/70 text-sky-700 dark:text-sky-300'
+                              : 'bg-slate-50 dark:bg-slate-800/70 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400'
+                          }`}
+                        >
+                          <Package className="w-3 h-3" />
+                          {backup && backup.count > 0
+                            ? `${backup.count} backup ${backup.count === 1 ? 'vial' : 'vials'} in Storage`
+                            : 'No backup stock'}
+                        </span>
+                        {vialCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenVialHistory(p.id)}
+                            className="inline-flex items-center gap-1 text-teal-700 dark:text-teal-300 hover:underline font-medium cursor-pointer"
+                          >
+                            <FlaskConical className="w-3 h-3" />
+                            Vial history ({vialCount})
+                          </button>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -874,8 +955,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => onReconstituteNewVial(p.id)}
-                        title="Reset vial inventory to full with today's reconstitution date"
+                        onClick={() => onOpenReconstitute(p.id)}
+                        title="Reconstitute a new vial, pull from Storage, and log to vial history"
                         className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium transition-colors cursor-pointer"
                       >
                         <RefreshCw className="w-3 h-3" /> New Vial

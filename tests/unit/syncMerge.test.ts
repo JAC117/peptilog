@@ -216,4 +216,101 @@ describe('mergeUsersThreeWay', () => {
     expect(merged[0].doseAdjustments).toEqual([skip]);
     expect(merged[0].name).toBe('Renamed');
   });
+
+  it('detects same-day vial reconstitution via activeVialId instead of summing deltas', () => {
+    const base = [makeUser({ protocols: [makeProtocol({ activeVialId: 'v1', remainingMg: 1, reconstitutedDate: '2026-12-19' })] })];
+    const local = [makeUser({ protocols: [makeProtocol({ activeVialId: 'v2', remainingMg: 5, reconstitutedDate: '2026-12-19' })] })];
+    const remote = [makeUser({ protocols: [makeProtocol({ activeVialId: 'v1', remainingMg: 0.75, reconstitutedDate: '2026-12-19' })] })];
+
+    const merged = mergeUsersThreeWay(base, local, remote);
+    expect(merged[0].protocols[0]).toMatchObject({ activeVialId: 'v2', remainingMg: 5 });
+  });
+
+  it('keeps vialHistory and protocolHistory entries added concurrently on both devices', () => {
+    const vA = {
+      id: 'vA',
+      protocolId: 'p1',
+      protocolName: 'BPC-157',
+      vialQuantityMg: 5,
+      bacWaterMl: 2,
+      concentrationMgPerMl: 2.5,
+      reconstitutedDate: '2026-12-18',
+      reconstitutedAt: '2026-12-18T08:00:00.000Z',
+    };
+    const vB = { ...vA, id: 'vB', reconstitutedDate: '2026-12-19', reconstitutedAt: '2026-12-19T08:00:00.000Z' };
+    const eA = {
+      id: 'eA',
+      protocolId: 'p1',
+      protocolName: 'BPC-157',
+      type: 'updated' as const,
+      timestamp: '2026-12-18T09:00:00.000Z',
+      summary: 'Updated dose',
+    };
+    const eB = { ...eA, id: 'eB', type: 'paused' as const, summary: 'Paused protocol' };
+
+    const merged = mergeUsersThreeWay(
+      [makeUser()],
+      [makeUser({ vialHistory: [vA], protocolHistory: [eA] })],
+      [makeUser({ vialHistory: [vB], protocolHistory: [eB] })]
+    );
+    expect(merged[0].vialHistory.map((v) => v.id).sort()).toEqual(['vA', 'vB']);
+    expect(merged[0].protocolHistory.map((e) => e.id).sort()).toEqual(['eA', 'eB']);
+  });
+
+  it('preserves soft-deleted protocols and their doseAdjustments across sync merges', () => {
+    const adj = makeAdjustment({ dateKey: '2026-12-16', kind: 'skipped' });
+    const base = [makeUser({ doseAdjustments: [adj] })];
+    const local = [
+      makeUser({
+        protocols: [makeProtocol({ active: false, deletedAt: '2026-12-19T10:00:00.000Z' })],
+        doseAdjustments: [adj],
+      }),
+    ];
+    const remote = [
+      makeUser({
+        protocols: [makeProtocol({ notes: 'edited remotely' })],
+        doseAdjustments: [adj],
+      }),
+    ];
+    const merged = mergeUsersThreeWay(base, local, remote);
+    expect(merged[0].protocols[0]).toMatchObject({
+      active: false,
+      deletedAt: '2026-12-19T10:00:00.000Z',
+      notes: 'edited remotely',
+    });
+    expect(merged[0].doseAdjustments).toEqual([adj]);
+  });
+
+  it('does not mix active vial link fields when both devices reconstitute concurrently', () => {
+    const base = [makeUser({ protocols: [makeProtocol({ activeVialId: 'v0', remainingMg: 0.5 })] })];
+    const local = [
+      makeUser({
+        protocols: [
+          makeProtocol({
+            activeVialId: 'vLocal',
+            remainingMg: 5,
+            reconstitutedDate: '2026-12-19',
+          }),
+        ],
+      }),
+    ];
+    const remote = [
+      makeUser({
+        protocols: [
+          makeProtocol({
+            activeVialId: 'vRemote',
+            activeInventoryItemId: 'inv-remote',
+            activeBatchNumber: 'LOT-REMOTE',
+            remainingMg: 5,
+            reconstitutedDate: '2026-12-19',
+          }),
+        ],
+      }),
+    ];
+
+    const merged = mergeUsersThreeWay(base, local, remote);
+    expect(merged[0].protocols[0].activeVialId).toBe('vLocal');
+    expect(merged[0].protocols[0].activeInventoryItemId).toBeUndefined();
+    expect(merged[0].protocols[0].activeBatchNumber).toBeUndefined();
+  });
 });

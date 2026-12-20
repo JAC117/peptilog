@@ -52,4 +52,50 @@ describe('importing dose adjustments', () => {
       { id: 'p1|2026-12-17|1', protocolId: 'p1', dateKey: '2026-12-17', slotIndex: 1, kind: 'deferred', deferredUntil: '2026-12-18T08:00:00.000Z', createdAt: 'x' },
     ]);
   });
+
+  it('defaults missing vialHistory and protocolHistory and drops malformed records', () => {
+    const { vialHistory: _vh, protocolHistory: _ph, ...legacy } = makeUser();
+    void _vh;
+    void _ph;
+    const [migrated] = importUsers([legacy]);
+    expect(migrated.vialHistory).toEqual([]);
+    expect(migrated.protocolHistory).toEqual([]);
+
+    const [cleaned] = importUsers([
+      {
+        ...makeUser(),
+        vialHistory: [
+          {
+            id: 'v1',
+            protocolId: 'p1',
+            protocolName: 'BPC-157',
+            vialQuantityMg: 5,
+            bacWaterMl: 2,
+            reconstitutedDate: '2026-12-10',
+            endedAt: 'not-a-date',
+            endReason: 'finished',
+          },
+          { id: 'bad', protocolName: 'X', vialQuantityMg: 0, bacWaterMl: 2, reconstitutedDate: '2026-12-10' },
+          null,
+        ],
+        protocolHistory: [
+          {
+            id: 'e1',
+            protocolId: 'p1',
+            protocolName: 'BPC-157',
+            type: 'created',
+            timestamp: '2026-12-10T08:00:00.000Z',
+            summary: 'Created protocol',
+          },
+          { id: 'bad', protocolId: 'p1', protocolName: 'X', type: 'unknown', summary: 'Nope' },
+        ],
+      },
+    ]);
+    expect(cleaned.vialHistory).toHaveLength(1);
+    expect(cleaned.vialHistory[0].concentrationMgPerMl).toBe(2.5);
+    expect(cleaned.vialHistory[0].endedAt).toBeUndefined();
+    expect(cleaned.vialHistory[0].endReason).toBeUndefined();
+    expect(cleaned.protocolHistory).toHaveLength(1);
+    expect(cleaned.protocolHistory[0].id).toBe('e1');
+  });
 });

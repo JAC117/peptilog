@@ -4,8 +4,12 @@ import type {
   DoseLog,
   InjectionZoneId,
   Protocol,
+  ProtocolEvent,
+  ProtocolEventType,
   UserProfile,
+  VialRecord,
 } from '../types';
+import { computeVialUsage } from './reconstitution';
 import { doseAdjustmentId } from './schedule';
 import { createSeedData } from './seedData';
 import { normalizeZoneId, ZONE_MAP } from './sites';
@@ -13,6 +17,76 @@ import { normalizeZoneId, ZONE_MAP } from './sites';
 const STORAGE_KEY = 'peptilog_state_v1';
 
 const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const VALID_PROTOCOL_EVENT_TYPES = new Set<ProtocolEventType>([
+  'created',
+  'updated',
+  'paused',
+  'resumed',
+  'vial_reconstituted',
+  'deleted',
+  'restored',
+]);
+
+function normalizeVialHistory(raw: unknown): VialRecord[] {
+  if (!Array.isArray(raw)) return [];
+  const valid: VialRecord[] = [];
+  for (const item of raw as Array<Partial<VialRecord> | null>) {
+    if (!item || typeof item !== 'object') continue;
+    if (typeof item.id !== 'string' || !item.id) continue;
+    if (typeof item.protocolName !== 'string' || !item.protocolName.trim()) continue;
+    if (typeof item.vialQuantityMg !== 'number' || !(item.vialQuantityMg > 0)) continue;
+    if (typeof item.bacWaterMl !== 'number' || !(item.bacWaterMl > 0)) continue;
+    if (typeof item.reconstitutedDate !== 'string' || !DATE_KEY_RE.test(item.reconstitutedDate)) {
+      continue;
+    }
+    const hasValidEndedAt =
+      typeof item.endedAt === 'string' && !Number.isNaN(Date.parse(item.endedAt));
+    const normalizedItem: VialRecord = {
+      ...(item as VialRecord),
+      protocolName: item.protocolName.trim(),
+      concentrationMgPerMl:
+        typeof item.concentrationMgPerMl === 'number' && item.concentrationMgPerMl > 0
+          ? item.concentrationMgPerMl
+          : item.vialQuantityMg / item.bacWaterMl,
+      reconstitutedAt:
+        typeof item.reconstitutedAt === 'string' && !Number.isNaN(Date.parse(item.reconstitutedAt))
+          ? item.reconstitutedAt
+          : new Date(0).toISOString(),
+    };
+    if (hasValidEndedAt) {
+      normalizedItem.endedAt = item.endedAt;
+    } else {
+      delete normalizedItem.endedAt;
+      delete normalizedItem.endReason;
+    }
+    valid.push(normalizedItem);
+  }
+  return valid;
+}
+
+function normalizeProtocolHistory(raw: unknown): ProtocolEvent[] {
+  if (!Array.isArray(raw)) return [];
+  const valid: ProtocolEvent[] = [];
+  for (const item of raw as Array<Partial<ProtocolEvent> | null>) {
+    if (!item || typeof item !== 'object') continue;
+    if (typeof item.id !== 'string' || !item.id) continue;
+    if (typeof item.protocolId !== 'string' || !item.protocolId) continue;
+    if (typeof item.protocolName !== 'string' || !item.protocolName.trim()) continue;
+    if (typeof item.type !== 'string' || !VALID_PROTOCOL_EVENT_TYPES.has(item.type as ProtocolEventType)) {
+      continue;
+    }
+    if (typeof item.summary !== 'string') continue;
+    valid.push({
+      ...(item as ProtocolEvent),
+      protocolName: item.protocolName.trim(),
+      timestamp:
+        typeof item.timestamp === 'string' && !Number.isNaN(Date.parse(item.timestamp))
+          ? item.timestamp
+          : new Date(0).toISOString(),
+    });
+  }
+  return valid;
+}
 
 function normalizeDoseAdjustments(raw: unknown): DoseAdjustment[] {
   if (!Array.isArray(raw)) return [];
@@ -61,6 +135,8 @@ function normalizeUser(raw: Partial<UserProfile>, fallbackIndex = 0): UserProfil
     disabledSites,
     inventory: Array.isArray(raw.inventory) ? raw.inventory : [],
     doseAdjustments: normalizeDoseAdjustments(raw.doseAdjustments),
+    vialHistory: normalizeVialHistory(raw.vialHistory),
+    protocolHistory: normalizeProtocolHistory(raw.protocolHistory),
     isSampleData: Boolean(raw.isSampleData),
   };
 }
@@ -377,6 +453,8 @@ export function exportLogsAsCsv(logs: DoseLog[], userName?: string): void {
     'Route',
     'Injection Site',
     'Notes',
+    'Vial ID',
+    'Batch #',
   ];
 
   const escapeCsv = (val: string | number | undefined) => {
@@ -399,11 +477,74 @@ export function exportLogsAsCsv(logs: DoseLog[], userName?: string): void {
       l.route,
       ZONE_MAP[l.siteId]?.label ?? l.siteId,
       l.notes ?? '',
+      l.vialId ?? '',
+      l.batchNumber ?? '',
     ]);
 
   const csv = [headers.join(','), ...rows.map((r) => r.map(escapeCsv).join(','))].join('\n');
   const dateStr = new Date().toISOString().slice(0, 10);
   downloadFile(csv, `pepilog${userFilenameSlug(userName)}-logs-${dateStr}.csv`, 'text/csv;charset=utf-8;');
+}
+
+export function exportVialHistoryAsCsv(
+  vials: VialRecord[],
+  logs: DoseLog[],
+  userName?: string
+): void {
+  const headers = [
+    'Vial ID',
+    'Compound / Protocol',
+    'Vial Size (mg)',
+    'BAC Water (mL)',
+    'Concentration (mg/mL)',
+    'Batch / Lot #',
+    'Vendor',
+    'Reconstituted Date',
+    'Ended Date',
+    'End Reason',
+    'Age (days)',
+    'Doses Logged',
+    'Used (mg)',
+    'Notes',
+  ];
+
+  const escapeCsv = (val: string | number | undefined) => {
+    const str = String(val ?? '');
+    if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+      return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+  };
+
+  const rows = [...vials]
+    .sort((a, b) => new Date(b.reconstitutedAt).getTime() - new Date(a.reconstitutedAt).getTime())
+    .map((v) => {
+      const usage = computeVialUsage(v, logs);
+      return [
+        v.id,
+        v.protocolName,
+        v.vialQuantityMg,
+        v.bacWaterMl,
+        Number(v.concentrationMgPerMl.toFixed(4)),
+        v.batchNumber ?? '',
+        v.vendor ?? '',
+        v.reconstitutedDate,
+        v.endedAt ? v.endedAt.slice(0, 10) : '',
+        v.endReason ?? 'active',
+        usage.ageDays,
+        usage.dosesLogged,
+        usage.usedMg,
+        v.notes ?? '',
+      ];
+    });
+
+  const csv = [headers.join(','), ...rows.map((r) => r.map(escapeCsv).join(','))].join('\n');
+  const dateStr = new Date().toISOString().slice(0, 10);
+  downloadFile(
+    csv,
+    `pepilog${userFilenameSlug(userName)}-vials-${dateStr}.csv`,
+    'text/csv;charset=utf-8;'
+  );
 }
 
 export type ImportedData =
