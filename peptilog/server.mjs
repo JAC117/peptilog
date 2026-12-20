@@ -254,8 +254,13 @@ const server = http.createServer(async (req, res) => {
 
     let pathname;
     try {
-      const urlObj = new URL(req.url || '/', 'http://localhost');
-      pathname = decodeURIComponent(urlObj.pathname);
+      const rawUrl = req.url || '/';
+      if (!rawUrl.startsWith('/')) {
+        sendJson(res, 400, { error: 'Malformed request URL' }, req.method);
+        return;
+      }
+      const urlObj = new URL(`http://localhost${rawUrl}`);
+      pathname = decodeURIComponent(urlObj.pathname).replace(/^\/+/, '/');
     } catch {
       sendJson(res, 400, { error: 'Malformed request URL' }, req.method);
       return;
@@ -413,14 +418,18 @@ const server = http.createServer(async (req, res) => {
           return;
         }
 
+        if (
+          parsed.baseRevision !== undefined &&
+          (!Number.isInteger(parsed.baseRevision) || parsed.baseRevision < 0)
+        ) {
+          sendJson(res, 400, { error: 'Invalid baseRevision: expected a non-negative integer' });
+          return;
+        }
+
         try {
           const outcome = await enqueueStateWrite(() => {
             const current = readPersistedState();
-            if (
-              current &&
-              typeof parsed.baseRevision === 'number' &&
-              parsed.baseRevision !== current.revision
-            ) {
+            if (current && parsed.baseRevision !== current.revision) {
               return { conflict: true, state: current };
             }
 

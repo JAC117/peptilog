@@ -45,12 +45,36 @@ export function validateProtocolForm(values: ProtocolFormValues): string[] {
   return errors;
 }
 
+const DATETIME_LOCAL_RE =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?$/;
+
 /**
- * Parses a datetime-local value; returns null when it is empty or not a real time (for example
- * a year beyond what a Date can represent, which would otherwise throw on toISOString()).
+ * Parses a datetime-local value; returns null when it is empty, syntactically invalid,
+ * rolls over across calendar dates (e.g. Feb 30), or exceeds representable years.
  */
 export function parseDatetimeLocal(value: string): Date | null {
   if (!value) return null;
-  const d = new Date(value);
-  return Number.isNaN(d.getTime()) ? null : d;
+  const match = DATETIME_LOCAL_RE.exec(value);
+  if (!match) return null;
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  const day = Number(match[3]);
+  const h = Number(match[4]);
+  const min = Number(match[5]);
+  const sec = match[6] ? Number(match[6]) : 0;
+  const ms = match[7] ? Number(match[7].padEnd(3, '0')) : 0;
+  if (h > 23 || min > 59 || sec > 59) return null;
+  const d = new Date(y, m - 1, day, h, min, sec, ms);
+  if (
+    Number.isNaN(d.getTime()) ||
+    d.getFullYear() !== y ||
+    d.getMonth() !== m - 1 ||
+    d.getDate() !== day ||
+    d.getHours() !== h ||
+    d.getMinutes() !== min ||
+    d.getSeconds() !== sec
+  ) {
+    return null;
+  }
+  return d;
 }

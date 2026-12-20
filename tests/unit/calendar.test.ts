@@ -142,5 +142,24 @@ describe('.ics schedule export with skipped and deferred doses', () => {
     expect(ics).toContain('DTSTART:20261216T223000');
     expect(ics).toContain('Deferred from: 2026-12-16');
   });
+
+  it('includes doses deferred from an earlier day into the exported window', () => {
+    const protocol = makeProtocol({ id: 'p1', frequencyType: 'daily', startDate: '2026-12-01' });
+    const count = exportScheduleAsIcs([protocol], undefined, 2, [
+      makeAdjustment({
+        dateKey: '2026-12-15',
+        slotIndex: 0,
+        kind: 'deferred',
+        deferredUntil: localIso('2026-12-16', 19, 0),
+      }),
+    ]);
+    const ics = unfold(downloadFile.mock.calls.at(-1)![0] as string);
+
+    // 1 carried-over dose from Dec 15 + 2 scheduled doses (Dec 16 & Dec 17)
+    expect(count).toBe(3);
+    expect(ics).toContain('UID:pepilog-sched-p1-2026-12-15-0@pepilog.local');
+    expect(ics).toContain('DTSTART:20261216T190000');
+    expect(ics).toContain('Deferred from: 2026-12-15');
+  });
 });
 

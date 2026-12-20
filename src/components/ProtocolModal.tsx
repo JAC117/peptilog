@@ -144,8 +144,9 @@ export const ProtocolModal: React.FC<ProtocolModalProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setTriedSubmit(true);
-    if (errors.length > 0) return;
-    const vialMg = Math.max(0.01, parseFloat(vialQuantityMg) || 5);
+    if (errors.length > 0 || !calc.valid) return;
+    const vialMg = parseFloat(vialQuantityMg);
+    const bacMl = parseFloat(bacWaterMl);
     const remMg = editingProtocol
       ? Math.max(0, Math.min(vialMg, parseFloat(remainingMg) || 0))
       : vialMg;
@@ -153,7 +154,7 @@ export const ProtocolModal: React.FC<ProtocolModalProps> = ({
     onSave({
       id: editingProtocol?.id,
       name: name.trim(),
-      doseAmount: parseFloat(doseAmount) || 0,
+      doseAmount: parseFloat(doseAmount),
       doseUnit,
       syringeUnits: Number(calc.syringeUnits.toFixed(2)),
       volumeMl: Number(calc.volumeToDrawMl.toFixed(4)),
@@ -166,7 +167,7 @@ export const ProtocolModal: React.FC<ProtocolModalProps> = ({
       startDate,
       vialQuantityMg: vialMg,
       remainingMg: remMg,
-      bacWaterMl: Math.max(0.1, parseFloat(bacWaterMl) || 2),
+      bacWaterMl: bacMl,
       reconstitutedDate,
       active,
       notes: notes.trim() || undefined,

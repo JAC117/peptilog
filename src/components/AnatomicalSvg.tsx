@@ -65,12 +65,23 @@ export const AnatomicalSvg: React.FC<AnatomicalSvgProps> = ({
     const isRecommended = recommendedZoneId === id;
     const isSelected = selectedZoneId === id;
     return {
+      role: 'button' as const,
+      tabIndex: 0,
+      'aria-label': st ? `${st.meta.label} (${colors.label})` : id,
+      'aria-pressed': isSelected,
       fill: colors.fill,
       fillOpacity: getZoneFillOpacity(id),
       stroke: isSelected ? '#0f172a' : isRecommended ? '#0d9488' : colors.stroke,
       strokeWidth: isSelected ? 2.5 : isRecommended ? 2.2 : 1.25,
-      className: 'cursor-pointer transition-all duration-150 hover:opacity-95',
+      className:
+        'cursor-pointer transition-all duration-150 hover:opacity-95 focus:outline-none focus-visible:stroke-slate-900 dark:focus-visible:stroke-white',
       onClick: () => onSelectZone(id),
+      onKeyDown: (e: React.KeyboardEvent) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onSelectZone(id);
+        }
+      },
     };
   };
 

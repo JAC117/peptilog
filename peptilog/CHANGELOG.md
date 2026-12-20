@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.3.1
+
+- **Hardened Home Assistant sync & recovery:** prevented overlapping startup hydrations, retried connection when `/api/health` fails on a previously synced device, re-pushed newer local state after a server `.bak` rollback instead of reverting, and retried after repeated sync conflicts.
+- **Improved three-way conflict merges:** prevented concurrent skip vs. defer-time edits from producing invalid hybrid entries, and tracked same-day **New Vial** resets (`vialResetAt`) so prior-vial deductions aren't re-applied.
+- **Fixed History calendar & log filtering:** duplicate logs on one slot no longer mark a missed slot complete, clicking a day with a deferred dose now lists that dose in the log table, and target days show carried-over deferred adjustments.
+- **Fixed exports, forms & server validation:** JSON/CSV backup filenames now use the local calendar date, `.ics` schedule exports include doses deferred from earlier days, `parseDatetimeLocal` rejects calendar-rollover dates (e.g. Feb 30), Protocol form saves exact validated vial/water amounts without silent clamping, **Use recommended** only appears when a route-compatible site is enabled, `PUT /api/state` requires matching `baseRevision` on existing state, and `//` request paths no longer confuse URL parsing.
+- **Refreshed live dates & polish:** Storage and Body Map views refresh past midnight, Skip/Defer re-checks wall-clock time on submit, syringe stopper stays inside the barrel at 100% fill, SVG body map zones support keyboard navigation, and `DOCS.md` now uses the plain repository URL.
+
 ## 2.3.0
 
 - **Fixed schedules drifting by a day after a daylight-saving change.** From the spring change until autumn, every-other-day and cycling schedules (and vial age, Storage tab day counts, and "Today/Tomorrow/Yesterday" labels) were off by one in time zones with daylight saving; every-other-day also skipped a dose at the spring change and doubled one in autumn. Days are now counted on calendar dates.

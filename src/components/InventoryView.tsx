@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { InventoryForm, InventoryItem, StorageLocation } from '../types';
 import { daysBetweenDateKeys, toLocalDateKey } from '../utils/schedule';
+import { useCurrentDate } from '../utils/useCurrentDate';
 
 interface InventoryViewProps {
   items: InventoryItem[];
@@ -61,7 +62,8 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   onAdjustQuantity,
   onPullToFridge,
 }) => {
-  const todayKey = useMemo(() => toLocalDateKey(new Date()), []);
+  const today = useCurrentDate();
+  const todayKey = toLocalDateKey(today);
   const [locationFilter, setLocationFilter] = useState<'all' | StorageLocation>('all');
   const [formFilter, setFormFilter] = useState<'all' | InventoryForm>('all');
   const [searchQuery, setSearchQuery] = useState('');

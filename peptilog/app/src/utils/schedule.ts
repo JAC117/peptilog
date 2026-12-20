@@ -68,7 +68,7 @@ export function formatScheduleLabel(protocol: Protocol): string {
     case 'every_other_day':
       return 'Every Other Day';
     case 'specific_days': {
-      const days = (protocol.specificDays ?? []).sort((a, b) => a - b);
+      const days = [...(protocol.specificDays ?? [])].sort((a, b) => a - b);
       if (days.length === 0) return 'No days set';
       return days.map((d) => dayNames[d]).join(', ');
     }

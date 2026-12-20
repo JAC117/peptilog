@@ -178,6 +178,8 @@ const BatchLogSheetForm: React.FC<BatchLogSheetProps & { items: BatchLogItem[] }
     items.some((item) => item.protocol.route === route)
   );
   const recommended = getRecommendedSite(logs, disabledSites, selectedRoutes);
+  const recommendedSuitsRoutes =
+    recommended !== null && zoneSupportsRoutes(recommended.meta.id, selectedRoutes);
   const siteId: InjectionZoneId = chosenSiteId ?? recommended?.meta.id ?? 'abd-lu';
   const siteSuitsRoutes = zoneSupportsRoutes(siteId, selectedRoutes);
   const selectedZoneState = zoneStates[siteId];
@@ -400,7 +402,7 @@ const BatchLogSheetForm: React.FC<BatchLogSheetProps & { items: BatchLogItem[] }
               >
                 Injection Site{count > 1 ? ` (all ${count} doses)` : ''}
               </label>
-              {chosenSiteId && recommended && chosenSiteId !== recommended.meta.id && (
+              {chosenSiteId && recommendedSuitsRoutes && recommended && chosenSiteId !== recommended.meta.id && (
                 <button
                   type="button"
                   onClick={() => setChosenSiteId(null)}
@@ -513,7 +515,7 @@ const BatchLogSheetForm: React.FC<BatchLogSheetProps & { items: BatchLogItem[] }
                 <div className="min-w-0">
                   <div className="font-semibold text-slate-900 dark:text-slate-100 truncate flex items-center gap-1.5">
                     {selectedZoneState.meta.label}
-                    {recommended?.meta.id === siteId && (
+                    {recommendedSuitsRoutes && recommended?.meta.id === siteId && (
                       <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-teal-50 dark:bg-teal-950/60 text-[10px] font-semibold text-teal-700 dark:text-teal-300">
                         <Sparkles className="w-2.5 h-2.5" /> Recommended
                       </span>

@@ -6,6 +6,7 @@ import {
   formatScheduledDayLabel,
   toLocalDateKey,
 } from '../utils/schedule';
+import { parseDatetimeLocal } from '../utils/validation';
 
 export interface SkipDoseTarget {
   protocol: Protocol;
@@ -76,7 +77,7 @@ const SkipDoseDialog: React.FC<Omit<SkipDoseModalProps, 'target'> & { target: Sk
   onDefer,
   onSkip,
 }) => {
-  const [now] = useState(() => new Date());
+  const [now, setNow] = useState(() => new Date());
   const presets = useMemo(() => buildDeferPresets(now), [now]);
   const [step, setStep] = useState<Step>('choose');
   const [deferChoice, setDeferChoice] = useState<string>(presets[0].id);
@@ -107,8 +108,7 @@ const SkipDoseDialog: React.FC<Omit<SkipDoseModalProps, 'target'> & { target: Sk
     if (deferChoice !== 'custom') {
       return presets.find((p) => p.id === deferChoice)?.at ?? null;
     }
-    const parsed = new Date(customValue);
-    return Number.isNaN(parsed.getTime()) ? null : parsed;
+    return parseDatetimeLocal(customValue);
   }, [deferChoice, customValue, presets]);
 
   const deferError =
@@ -123,6 +123,11 @@ const SkipDoseDialog: React.FC<Omit<SkipDoseModalProps, 'target'> & { target: Sk
   const handleConfirmDefer = (e: React.FormEvent) => {
     e.preventDefault();
     if (!deferAt || deferError) return;
+    const currentNow = new Date();
+    if (deferAt.getTime() <= currentNow.getTime()) {
+      setNow(currentNow);
+      return;
+    }
     onDefer(target, deferAt.toISOString());
     onClose();
   };

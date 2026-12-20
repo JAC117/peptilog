@@ -85,10 +85,71 @@ export function exportScheduleAsIcs(
   doseAdjustments: DoseAdjustment[] = []
 ): number {
   const activeProtocols = protocols.filter((p) => p.active);
+  const activeById = new Map(activeProtocols.map((p) => [p.id, p]));
   const adjustmentsById = new Map(doseAdjustments.map((a) => [a.id, a]));
   const now = new Date();
+  const todayKey = toLocalDateKey(now);
+  const lastDay = new Date(now.getFullYear(), now.getMonth(), now.getDate() + Math.max(0, daysAhead - 1));
+  const lastDateKey = toLocalDateKey(lastDay);
   const dtStamp = formatIcsUtc(now);
   const events: string[][] = [];
+
+  const pushScheduledEvent = (
+    proto: Protocol,
+    dateKey: string,
+    slot: number,
+    count: number,
+    start: Date,
+    deferred: boolean
+  ) => {
+    const end = new Date(start.getTime() + 15 * 60 * 1000);
+    const summary = `PepiLog: ${proto.name} (${proto.doseAmount} ${proto.doseUnit} · ${formatNumber(proto.syringeUnits, 1)} IU)`;
+    const descParts = [
+      `Compound: ${proto.name}`,
+      ...(count === 2 ? [`Slot: ${slot === 0 ? 'AM' : 'PM'}`] : []),
+      `Dose: ${proto.doseAmount} ${proto.doseUnit}`,
+      `Draw: ${formatNumber(proto.syringeUnits, 1)} IU (${formatNumber(proto.volumeMl, 3)} mL)`,
+      `Route: ${proto.route}`,
+      `Schedule: ${formatScheduleLabel(proto)}`,
+      ...(deferred ? [`Deferred from: ${dateKey}`] : []),
+    ];
+    if (proto.notes) descParts.push(`Notes: ${proto.notes}`);
+
+    const uid = `pepilog-sched-${proto.id}-${dateKey}-${slot}@pepilog.local`;
+
+    events.push([
+      'BEGIN:VEVENT',
+      `UID:${uid}`,
+      `DTSTAMP:${dtStamp}`,
+      `DTSTART:${formatIcsLocal(start)}`,
+      `DTEND:${formatIcsLocal(end)}`,
+      `SUMMARY:${escapeIcsText(summary)}`,
+      `DESCRIPTION:${escapeIcsText(descParts.join('\n'))}`,
+      'BEGIN:VALARM',
+      'TRIGGER:-PT15M',
+      'ACTION:DISPLAY',
+      `DESCRIPTION:${escapeIcsText(summary)}`,
+      'END:VALARM',
+      'END:VEVENT',
+    ]);
+  };
+
+  // Doses scheduled on earlier days that were deferred into the exported window
+  const carriedOver = doseAdjustments
+    .filter((adj) => adj.kind === 'deferred' && adj.dateKey < todayKey && Boolean(adj.deferredUntil))
+    .sort((a, b) => (a.deferredUntil ?? '').localeCompare(b.deferredUntil ?? ''));
+
+  for (const adj of carriedOver) {
+    const proto = activeById.get(adj.protocolId);
+    if (!proto) continue;
+    const count = getScheduledDoseCount(proto, adj.dateKey);
+    if (adj.slotIndex < 0 || adj.slotIndex >= count) continue;
+    const deferredTo = new Date(adj.deferredUntil!);
+    if (Number.isNaN(deferredTo.getTime())) continue;
+    const targetKey = toLocalDateKey(deferredTo);
+    if (targetKey < todayKey || targetKey > lastDateKey) continue;
+    pushScheduledEvent(proto, adj.dateKey, adj.slotIndex, count, deferredTo, true);
+  }
 
   for (let offset = 0; offset < daysAhead; offset++) {
     const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
@@ -107,41 +168,12 @@ export function exportScheduleAsIcs(
           adjustment?.kind === 'deferred' && adjustment.deferredUntil
             ? new Date(adjustment.deferredUntil)
             : null;
-        const start =
-          deferredTo && !Number.isNaN(deferredTo.getTime())
-            ? deferredTo
-            : new Date(day.getFullYear(), day.getMonth(), day.getDate(), hour, 0, 0);
-        const end = new Date(start.getTime() + 15 * 60 * 1000);
+        const hasValidDefer = Boolean(deferredTo && !Number.isNaN(deferredTo.getTime()));
+        const start = hasValidDefer
+          ? deferredTo!
+          : new Date(day.getFullYear(), day.getMonth(), day.getDate(), hour, 0, 0);
 
-        const summary = `PepiLog: ${proto.name} (${proto.doseAmount} ${proto.doseUnit} · ${formatNumber(proto.syringeUnits, 1)} IU)`;
-        const descParts = [
-          `Compound: ${proto.name}`,
-          ...(count === 2 ? [`Slot: ${slot === 0 ? 'AM' : 'PM'}`] : []),
-          `Dose: ${proto.doseAmount} ${proto.doseUnit}`,
-          `Draw: ${formatNumber(proto.syringeUnits, 1)} IU (${formatNumber(proto.volumeMl, 3)} mL)`,
-          `Route: ${proto.route}`,
-          `Schedule: ${formatScheduleLabel(proto)}`,
-          ...(deferredTo ? [`Deferred from: ${dateKey}`] : []),
-        ];
-        if (proto.notes) descParts.push(`Notes: ${proto.notes}`);
-
-        const uid = `pepilog-sched-${proto.id}-${dateKey}-${slot}@pepilog.local`;
-
-        events.push([
-          'BEGIN:VEVENT',
-          `UID:${uid}`,
-          `DTSTAMP:${dtStamp}`,
-          `DTSTART:${formatIcsLocal(start)}`,
-          `DTEND:${formatIcsLocal(end)}`,
-          `SUMMARY:${escapeIcsText(summary)}`,
-          `DESCRIPTION:${escapeIcsText(descParts.join('\n'))}`,
-          'BEGIN:VALARM',
-          'TRIGGER:-PT15M',
-          'ACTION:DISPLAY',
-          `DESCRIPTION:${escapeIcsText(summary)}`,
-          'END:VALARM',
-          'END:VEVENT',
-        ]);
+        pushScheduledEvent(proto, dateKey, slot, count, start, hasValidDefer);
       }
     }
   }

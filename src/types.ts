@@ -42,6 +42,8 @@ export interface Protocol {
   remainingMg: number;
   bacWaterMl: number;
   reconstitutedDate: string; // YYYY-MM-DD
+  /** ISO timestamp of the last "New Vial" reset so same-day resets are detected during sync merges. */
+  vialResetAt?: string;
   active: boolean;
   notes?: string;
   color: string;

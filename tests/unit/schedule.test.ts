@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   computeBatchTimestamps,
+  formatScheduleLabel,
   getScheduledSlotsForDate,
   getVialStatus,
   toLocalDateKey,
@@ -41,6 +42,15 @@ describe('getScheduledSlotsForDate slot labels', () => {
     expect(labelsFor({ frequencyType: 'every_other_day', startDate: '2026-12-16' })).toEqual([
       'Scheduled Dose',
     ]);
+  });
+});
+
+describe('formatScheduleLabel', () => {
+  it('sorts specific days without mutating the protocol array in place', () => {
+    const days = [5, 1, 3];
+    const protocol = makeProtocol({ frequencyType: 'specific_days', specificDays: days });
+    expect(formatScheduleLabel(protocol)).toBe('Mon, Wed, Fri');
+    expect(days).toEqual([5, 1, 3]);
   });
 });
 

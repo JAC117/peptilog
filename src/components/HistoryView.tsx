@@ -14,6 +14,8 @@ import { exportLogsAsIcs, exportScheduleAsIcs } from '../utils/calendar';
 import {
   computeAdherenceStreak,
   formatRelativeDayTime,
+  formatScheduledDayLabel,
+  getDailyChecklist,
   getLogScheduleDateKey,
   getScheduledSlotsForDate,
   getSlotStatus,
@@ -85,12 +87,10 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
       // Skipped doses are excluded from what was due that day
       const skipped = slots.filter((s) => getSlotStatus(s) === 'skipped').length;
       const scheduled = slots.length - skipped;
-      // Extra (unscheduled) doses only count toward days with nothing else due
+      // Count filled scheduled slots when scheduled > 0 so duplicate logs on one slot can't mask a missed slot;
+      // on rest/unscheduled days, count any logs taken for that day.
       const loggedSlots = slots.filter((s) => Boolean(s.logged)).length;
-      const completed =
-        scheduled > 0
-          ? Math.max(loggedSlots, dayLogs.filter((l) => !l.unscheduled).length)
-          : dayLogs.length;
+      const completed = scheduled > 0 ? loggedSlots : dayLogs.length;
       const isFuture = key > todayKey;
       const isToday = key === todayKey;
 
@@ -108,14 +108,11 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
     return cells;
   }, [viewMonth, protocols, logs, doseAdjustments, todayKey]);
 
-  // Skipped and deferred doses for the selected day
+  // Skipped and deferred doses for the selected day (including doses deferred to it from earlier days)
   const selectedDayAdjustedSlots = useMemo(() => {
     if (!selectedDayKey) return [];
-    return getScheduledSlotsForDate(protocols, logs, selectedDayKey, doseAdjustments).filter(
-      (slot) => {
-        const status = getSlotStatus(slot);
-        return status === 'skipped' || status === 'deferred';
-      }
+    return getDailyChecklist(protocols, logs, doseAdjustments, selectedDayKey).filter(
+      (item) => item.status === 'skipped' || item.status === 'deferred'
     );
   }, [selectedDayKey, protocols, logs, doseAdjustments]);
 
@@ -124,8 +121,12 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
     return [...logs]
       .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
       .filter((l) => {
-        if (selectedDayKey && toLocalDateKey(new Date(l.timestamp)) !== selectedDayKey) {
-          return false;
+        if (selectedDayKey) {
+          const loggedDayKey = toLocalDateKey(new Date(l.timestamp));
+          const scheduledDayKey = getLogScheduleDateKey(l);
+          if (loggedDayKey !== selectedDayKey && scheduledDayKey !== selectedDayKey) {
+            return false;
+          }
         }
         if (protocolFilter !== 'all' && l.protocolId !== protocolFilter) {
           return false;
@@ -354,6 +355,8 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                     </span>
                     <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[11px]">
                       {slot.slotLabel}
+                      {slot.carriedOver &&
+                        ` · from ${formatScheduledDayLabel(slot.scheduledDateKey, todayKey)}`}
                     </span>
                     {adj.kind === 'skipped' ? (
                       <span className="text-amber-700 dark:text-amber-300 font-medium">
@@ -447,6 +450,12 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                         hour: '2-digit',
                         minute: '2-digit',
                       })}
+                      {log.scheduledDateKey &&
+                        log.scheduledDateKey !== toLocalDateKey(new Date(log.timestamp)) && (
+                          <span className="ml-1.5 px-1.5 py-0.5 rounded bg-sky-50 dark:bg-sky-950/50 text-[10px] font-sans font-medium text-sky-700 dark:text-sky-300">
+                            for {formatScheduledDayLabel(log.scheduledDateKey, todayKey)}
+                          </span>
+                        )}
                     </td>
                     <td className="py-3 pr-4 font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
                       {log.protocolName}
