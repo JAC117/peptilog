@@ -532,6 +532,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         >
                           {slotLabel}
                         </span>
+                        {item.protocolDeleted && (
+                          <span className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                            Removed protocol
+                          </span>
+                        )}
                         <span className="px-2 py-0.5 rounded-md bg-teal-50 dark:bg-teal-950/50 font-mono text-[11px] font-semibold text-teal-700 dark:text-teal-300">
                           {item.logged
                             ? `${item.logged.doseAmount} ${item.logged.doseUnit} · ${formatNumber(item.logged.syringeUnits, 1)} IU`

@@ -2,11 +2,12 @@ import { describe, expect, it } from 'vitest';
 import {
   computeBatchTimestamps,
   formatScheduleLabel,
+  getDailyChecklist,
   getScheduledSlotsForDate,
   getVialStatus,
   toLocalDateKey,
 } from '../../src/utils/schedule';
-import { makeProtocol } from '../fixtures/factories';
+import { localIso, makeLog, makeProtocol } from '../fixtures/factories';
 
 describe('computeBatchTimestamps', () => {
   it('spaces entries one second apart starting at the chosen time', () => {
@@ -60,5 +61,76 @@ describe('getVialStatus', () => {
     expect(0.3 / 0.1).toBeLessThan(3);
     const status = getVialStatus(makeProtocol({ remainingMg: 0.3, doseAmount: 100, doseUnit: 'mcg' }));
     expect(status.remainingDoses).toBe(3);
+  });
+});
+
+describe('getDailyChecklist with deleted protocols', () => {
+  it('keeps today\'s already-completed doses when a protocol is deleted, while dropping un-dosed slots', () => {
+    const amLog = makeLog('l-am', {
+      protocolId: 'deleted-proto',
+      protocolName: 'TB-500',
+      timestamp: localIso('2026-12-16', 8, 15),
+      slotIndex: 0,
+    });
+    const yesterdayLog = makeLog('l-old', {
+      protocolId: 'deleted-proto',
+      protocolName: 'TB-500',
+      timestamp: localIso('2026-12-15', 8, 15),
+      slotIndex: 0,
+    });
+    const extraLog = makeLog('l-extra', {
+      protocolId: 'deleted-proto',
+      protocolName: 'TB-500',
+      timestamp: localIso('2026-12-16', 14, 0),
+      unscheduled: true,
+    });
+
+    const checklist = getDailyChecklist([], [amLog, yesterdayLog, extraLog], [], '2026-12-16');
+    expect(checklist).toHaveLength(1);
+    expect(checklist[0]).toMatchObject({
+      status: 'logged',
+      protocolDeleted: true,
+      slotIndex: 0,
+      carriedOver: false,
+      logged: amLog,
+    });
+    expect(checklist[0].protocol.name).toBe('TB-500');
+  });
+
+  it('removes a deleted protocol completely from Today\'s Doses when it was not dosed today', () => {
+    const yesterdayLog = makeLog('l-old', {
+      protocolId: 'deleted-proto',
+      timestamp: localIso('2026-12-15', 8, 0),
+    });
+    expect(getDailyChecklist([], [yesterdayLog], [], '2026-12-16')).toEqual([]);
+  });
+
+  it('keeps both AM and PM completed doses and carried-over deferred doses logged today', () => {
+    const amLog = makeLog('l-am', {
+      protocolId: 'deleted-bid',
+      protocolName: 'BPC-157',
+      timestamp: localIso('2026-12-16', 8, 0),
+      slotIndex: 0,
+    });
+    const pmLog = makeLog('l-pm', {
+      protocolId: 'deleted-bid',
+      protocolName: 'BPC-157',
+      timestamp: localIso('2026-12-16', 20, 0),
+      slotIndex: 1,
+    });
+    const carriedLog = makeLog('l-carry', {
+      protocolId: 'deleted-carry',
+      protocolName: 'Ipamorelin',
+      timestamp: localIso('2026-12-16', 9, 0),
+      scheduledDateKey: '2026-12-15',
+      slotIndex: 0,
+    });
+
+    const checklist = getDailyChecklist([], [pmLog, amLog, carriedLog], [], '2026-12-16');
+    expect(checklist.map((c) => [c.protocol.name, c.slotLabel, c.carriedOver])).toEqual([
+      ['Ipamorelin', 'Logged Dose', true],
+      ['BPC-157', 'AM Dose', false],
+      ['BPC-157', 'PM Dose', false],
+    ]);
   });
 });

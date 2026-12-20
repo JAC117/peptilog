@@ -208,12 +208,36 @@ export interface ChecklistItem extends ScheduledSlot {
   carriedOver: boolean;
   /** Scheduled on this day but deferred to a later day, so no longer due on it. */
   deferredAway: boolean;
+  /** True when the protocol has since been deleted, keeping today's completed dose visible. */
+  protocolDeleted?: boolean;
+}
+
+function buildDeletedProtocolStub(log: DoseLog): Protocol {
+  const logDateKey = getLogScheduleDateKey(log);
+  return {
+    id: log.protocolId,
+    name: log.protocolName,
+    doseAmount: log.doseAmount,
+    doseUnit: log.doseUnit,
+    syringeUnits: log.syringeUnits,
+    volumeMl: log.volumeMl,
+    syringeSize: 0.5,
+    route: log.route,
+    frequencyType: 'daily',
+    startDate: logDateKey,
+    vialQuantityMg: 0,
+    remainingMg: 0,
+    bacWaterMl: 0,
+    reconstitutedDate: logDateKey,
+    active: false,
+    color: '#64748b',
+  };
 }
 
 /**
  * The checklist for one day: that day's scheduled slots plus doses deferred to it from
  * earlier days (shown first). Doses deferred to a later day stay listed but are flagged
- * `deferredAway`.
+ * `deferredAway`. Completed doses whose protocol was later deleted remain listed as logged.
  */
 export function getDailyChecklist(
   protocols: Protocol[],
@@ -246,6 +270,77 @@ export function getDailyChecklist(
     if (!slot) continue;
     carried.push({ ...slot, status: getSlotStatus(slot), carriedOver: true, deferredAway: false });
   }
+
+  // Keep already-logged doses from deleted protocols on today's checklist (un-dosed slots are removed)
+  const existingProtocolIds = new Set(protocols.map((p) => p.id));
+  const deletedLogsForDay = logs
+    .filter((log) => {
+      if (log.unscheduled || existingProtocolIds.has(log.protocolId)) return false;
+      const ts = new Date(log.timestamp);
+      if (Number.isNaN(ts.getTime())) return false;
+      const schedKey = getLogScheduleDateKey(log);
+      if (schedKey === dateKey) return true;
+      return Boolean(log.scheduledDateKey) && schedKey < dateKey && toLocalDateKey(ts) === dateKey;
+    })
+    .sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
+
+  const hasSlot1ByGroup = new Map<string, boolean>();
+  for (const log of deletedLogsForDay) {
+    if (log.slotIndex === 1) {
+      hasSlot1ByGroup.set(`${log.protocolId}|${getLogScheduleDateKey(log)}`, true);
+    }
+  }
+
+  const usedSlotsByGroup = new Map<string, Set<number>>();
+  for (const log of deletedLogsForDay) {
+    const schedKey = getLogScheduleDateKey(log);
+    const groupKey = `${log.protocolId}|${schedKey}`;
+    let used = usedSlotsByGroup.get(groupKey);
+    if (!used) {
+      used = new Set<number>();
+      usedSlotsByGroup.set(groupKey, used);
+    }
+    let slotIndex: number;
+    if (
+      typeof log.slotIndex === 'number' &&
+      Number.isInteger(log.slotIndex) &&
+      log.slotIndex >= 0 &&
+      !used.has(log.slotIndex)
+    ) {
+      slotIndex = log.slotIndex;
+    } else {
+      slotIndex = 0;
+      while (used.has(slotIndex)) slotIndex += 1;
+    }
+    used.add(slotIndex);
+
+    const isTwiceDaily = hasSlot1ByGroup.get(groupKey) === true;
+    const slotLabel = isTwiceDaily
+      ? slotIndex === 0
+        ? 'AM Dose'
+        : slotIndex === 1
+          ? 'PM Dose'
+          : 'Logged Dose'
+      : 'Logged Dose';
+    const carriedOver = schedKey < dateKey;
+    const item: ChecklistItem = {
+      protocol: buildDeletedProtocolStub(log),
+      slotIndex,
+      slotLabel,
+      scheduledDateKey: schedKey,
+      logged: log,
+      status: 'logged',
+      carriedOver,
+      deferredAway: false,
+      protocolDeleted: true,
+    };
+    if (carriedOver) {
+      carried.push(item);
+    } else {
+      own.push(item);
+    }
+  }
+
   carried.sort((a, b) => a.scheduledDateKey.localeCompare(b.scheduledDateKey));
 
   return [...carried, ...own];
