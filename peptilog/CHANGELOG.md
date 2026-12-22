@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.5.1
+
+- **Backfilled doses are recorded against the right vial.** A dose logged for an earlier day is tagged with the vial that was open on that day and no longer deducts from the current vial or counts toward its usage. Recording a new vial as mixed on an earlier day moves doses logged after that day onto the new vial and deducts them from it (doses on the mixing day itself stay with the previous vial).
+- **Restoring a Home Assistant backup is no longer undone by other devices.** The add-on now gives its data store a permanent ID and marks copies it restores from its own `.bak` backup. Devices re-push their data only after such an automatic recovery; an older copy restored from a Home Assistant backup is kept, re-applying only changes a device hadn't sent yet. A different store (e.g. a newly installed add-on) is taken as is, except that real data on a device is never replaced by sample data.
+- **Calculator → Apply to Existing Protocol keeps the calculator's values.** Choosing the protocol no longer resets vial size and BAC water, and the calculator's syringe size is applied to the protocol.
+- **Stock matching is exact.** Reconstitution and backup-vial counts only match storage items with the same compound name (ignoring strength and punctuation), so blends like "BPC-157/TB-500" or similar names like "GHK-Cu" vs "GH" are no longer pre-selected or counted.
+- **Editing a protocol's vial size, BAC water or reconstitution date updates the active vial's record** in Vial History and its CSV export, including concentration.
+- **A new vial started on two devices before they sync** no longer leaves a stray open vial: the other device's vial is closed as Replaced and its doses count against the kept vial.
+
 ## 2.5.0
 
 - **Dashboard — Upcoming Doses:** added a collapsible **Upcoming Doses** section below **Today's Doses** with **7d / 14d / 30d** range toggles, grouping upcoming doses by day starting from **Tomorrow** and respecting active/paused/deleted protocols, cycling, specific weekdays, future start dates, skips, and carried-over deferrals.

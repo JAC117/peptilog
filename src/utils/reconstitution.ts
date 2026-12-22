@@ -35,11 +35,17 @@ export function isProtocolDeleted(protocol: Protocol): boolean {
   return Boolean(protocol.deletedAt);
 }
 
+/**
+ * Whether two names refer to the same compound once strengths and punctuation are ignored
+ * ("BPC-157 5mg" and "BPC 157" match). Exact on purpose: a blend ("BPC-157/TB-500") or a
+ * name that merely starts the same ("GH" vs "GHK-Cu") is a different compound, and a match
+ * here pre-selects stock that reconstituting takes a vial from.
+ */
 export function namesMatchCompound(a: string, b: string): boolean {
   const na = normalizeCompoundName(a);
   const nb = normalizeCompoundName(b);
   if (!na || !nb) return false;
-  return na === nb || na.includes(nb) || nb.includes(na);
+  return na === nb;
 }
 
 /**
@@ -122,6 +128,35 @@ export function getBackupVialSummary(
   }
 
   return { count, nonExpiredCount, earliestExpiration, matchingItems };
+}
+
+/**
+ * The vial a dose taken on `doseDateKey` (local YYYY-MM-DD) was drawn from: the protocol's
+ * active vial when the dose is on/after that vial's reconstitution date, otherwise the
+ * protocol's earlier vial whose reconstitution-to-end window covers the date (latest first).
+ * Returns null when no vial is known for that date (e.g. data from before vial tracking).
+ */
+export function findVialForDose(
+  protocol: Protocol,
+  vialHistory: VialRecord[],
+  doseDateKey: string
+): { vialId: string; batchNumber?: string } | null {
+  if (protocol.activeVialId && doseDateKey >= protocol.reconstitutedDate) {
+    return {
+      vialId: protocol.activeVialId,
+      ...(protocol.activeBatchNumber ? { batchNumber: protocol.activeBatchNumber } : {}),
+    };
+  }
+  const earlier = vialHistory
+    .filter((v) => {
+      if (v.protocolId !== protocol.id || v.id === protocol.activeVialId) return false;
+      if (v.reconstitutedDate > doseDateKey) return false;
+      return !v.endedAt || toLocalDateKey(new Date(v.endedAt)) >= doseDateKey;
+    })
+    .sort((a, b) => b.reconstitutedDate.localeCompare(a.reconstitutedDate));
+  const vial = earlier[0];
+  if (!vial) return null;
+  return { vialId: vial.id, ...(vial.batchNumber ? { batchNumber: vial.batchNumber } : {}) };
 }
 
 export function computeVialUsage(

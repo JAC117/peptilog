@@ -36,6 +36,8 @@ export interface ReconstituteVialPayload {
   reconstitutedDate: string;
   previousVialAction: 'finish' | 'keep';
   previousVialEndReason: VialEndReason;
+  /** Syringe chosen in the Calculator, applied to the protocol along with the new vial. */
+  syringeSize?: SyringeSize;
   notes?: string;
 }
 
@@ -89,6 +91,13 @@ const ReconstituteVialForm: React.FC<Omit<ReconstituteVialModalProps, 'isOpen'>>
 }) => {
   const todayKey = useMemo(() => toLocalDateKey(new Date()), []);
   const submittingRef = useRef(false);
+  // Opened from the Calculator's "Apply to Existing Protocol": its vial size, BAC water and
+  // syringe are what the user wants applied, so picking a protocol must not replace them.
+  const calculatorValues = context?.initialValues;
+  const fromCalculator = Boolean(
+    calculatorValues &&
+      ((calculatorValues.vialQuantityMg ?? 0) > 0 || (calculatorValues.bacWaterMl ?? 0) > 0)
+  );
 
   const nonDeletedProtocols = useMemo(
     () => protocols.filter((p) => !p.deletedAt),
@@ -191,16 +200,18 @@ const ReconstituteVialForm: React.FC<Omit<ReconstituteVialModalProps, 'isOpen'>>
     setProtocolId(nextId);
     const nextProto = nonDeletedProtocols.find((p) => p.id === nextId);
     if (nextProto) {
-      setBacWaterMl(String(nextProto.bacWaterMl));
+      if (!fromCalculator) setBacWaterMl(String(nextProto.bacWaterMl));
       if (!selectedSourceItem) {
         const candidates = getAvailableLyophilizedVials(inventory, nextProto.name);
         const match = candidates.find((i) => namesMatchCompound(i.name, nextProto.name));
         if (match && match.strengthUnit !== 'mL') {
           setSourceItemId(match.id);
-          setVialQuantityMg(
-            String(Number(toMg(match.strengthAmount, match.strengthUnit).toFixed(4)))
-          );
-        } else {
+          if (!fromCalculator) {
+            setVialQuantityMg(
+              String(Number(toMg(match.strengthAmount, match.strengthUnit).toFixed(4)))
+            );
+          }
+        } else if (!fromCalculator) {
           setVialQuantityMg(String(nextProto.vialQuantityMg));
         }
       }
@@ -229,7 +240,9 @@ const ReconstituteVialForm: React.FC<Omit<ReconstituteVialModalProps, 'isOpen'>>
 
   const calc = useMemo(() => {
     const syringeSize: SyringeSize =
-      selectedProtocol?.syringeSize ?? context?.initialValues?.syringeSize ?? 0.5;
+      (fromCalculator ? calculatorValues?.syringeSize : undefined) ??
+      selectedProtocol?.syringeSize ??
+      0.5;
     const desiredDose = selectedProtocol?.doseAmount ?? 250;
     const doseUnit = selectedProtocol?.doseUnit ?? 'mcg';
     return calculateReconstitution({
@@ -240,7 +253,7 @@ const ReconstituteVialForm: React.FC<Omit<ReconstituteVialModalProps, 'isOpen'>>
       doseUnit,
       syringeSize,
     });
-  }, [parsedVialMg, parsedBacMl, selectedProtocol, context?.initialValues?.syringeSize]);
+  }, [parsedVialMg, parsedBacMl, selectedProtocol, fromCalculator, calculatorValues?.syringeSize]);
 
   const drawChanged = Boolean(
     selectedProtocol &&
@@ -272,6 +285,9 @@ const ReconstituteVialForm: React.FC<Omit<ReconstituteVialModalProps, 'isOpen'>>
       reconstitutedDate,
       previousVialAction,
       previousVialEndReason,
+      ...(fromCalculator && calculatorValues?.syringeSize
+        ? { syringeSize: calculatorValues.syringeSize }
+        : {}),
       notes: notes.trim() || undefined,
     });
     onClose();

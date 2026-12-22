@@ -1,5 +1,5 @@
 name: PepiLog
-version: "2.5.0"
+version: "2.5.1"
 slug: peptilog
 description: Privacy-first peptide protocol tracker, reconstitution dosage calculator, and injection site rotation engine.
 url: https://github.com/JAC117/peptilog

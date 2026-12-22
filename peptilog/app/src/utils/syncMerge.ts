@@ -1,4 +1,5 @@
 import type { DoseAdjustment, InjectionZoneId, InventoryItem, Protocol, UserProfile } from '../types';
+import { toMg } from './calculations';
 
 /**
  * Three-way merge used when a save to the Home Assistant add-on is rejected with a
@@ -168,9 +169,66 @@ function mergeSiteSet(
   return result;
 }
 
+/**
+ * Both devices started a new vial for the same protocol before syncing: mergeProtocol keeps
+ * one device's vial (the winner). The other device's vial record is closed as "replaced", and
+ * the doses it logged against that vial are moved to the winner and deducted from it, so the
+ * remaining amount reflects doses taken on both devices.
+ */
+function reconcileConcurrentVialResets(
+  b: UserProfile,
+  l: UserProfile,
+  r: UserProfile,
+  merged: UserProfile
+): UserProfile {
+  const byId = (list: Protocol[] | undefined) => new Map((list ?? []).map((p) => [p.id, p]));
+  const baseProtocols = byId(b.protocols);
+  const localProtocols = byId(l.protocols);
+  const remoteProtocols = byId(r.protocols);
+
+  let { logs, protocols, vialHistory } = merged;
+  for (const p of merged.protocols) {
+    const bp = baseProtocols.get(p.id);
+    const lp = localProtocols.get(p.id);
+    const rp = remoteProtocols.get(p.id);
+    if (!bp || !lp || !rp || !p.activeVialId) continue;
+    const localNew = Boolean(lp.activeVialId) && lp.activeVialId !== bp.activeVialId;
+    const remoteNew = Boolean(rp.activeVialId) && rp.activeVialId !== bp.activeVialId;
+    if (!localNew || !remoteNew || lp.activeVialId === rp.activeVialId) continue;
+
+    const winnerId = p.activeVialId;
+    const loserId = winnerId === lp.activeVialId ? rp.activeVialId! : lp.activeVialId!;
+    let movedMg = 0;
+    logs = logs.map((log) => {
+      if (log.vialId !== loserId) return log;
+      movedMg += toMg(log.doseAmount, log.doseUnit);
+      const { batchNumber: _loserBatch, ...rest } = log;
+      void _loserBatch;
+      return {
+        ...rest,
+        vialId: winnerId,
+        ...(p.activeBatchNumber ? { batchNumber: p.activeBatchNumber } : {}),
+      };
+    });
+    if (movedMg > 0) {
+      protocols = protocols.map((x) =>
+        x.id === p.id
+          ? { ...x, remainingMg: Math.max(0, Number((x.remainingMg - movedMg).toFixed(6))) }
+          : x
+      );
+    }
+    vialHistory = vialHistory.map((v) =>
+      v.id === loserId && !v.endedAt
+        ? { ...v, endedAt: p.reconstitutedAt ?? new Date().toISOString(), endReason: 'replaced' }
+        : v
+    );
+  }
+  return { ...merged, logs, protocols, vialHistory };
+}
+
 function mergeUser(b: UserProfile, l: UserProfile, r: UserProfile): UserProfile {
   const scalars = mergeFields(b, l, r);
-  return {
+  const merged: UserProfile = {
     ...scalars,
     protocols: mergeEntityList(b.protocols, l.protocols, r.protocols, mergeProtocol, 'append'),
     logs: mergeEntityList(b.logs, l.logs, r.logs, (bb, ll, rr) => mergeFields(bb, ll, rr), 'prepend'),
@@ -200,6 +258,7 @@ function mergeUser(b: UserProfile, l: UserProfile, r: UserProfile): UserProfile 
       'prepend'
     ),
   };
+  return reconcileConcurrentVialResets(b, l, r, merged);
 }
 
 export function mergeUsersThreeWay(

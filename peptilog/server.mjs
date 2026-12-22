@@ -144,6 +144,13 @@ function parseStateFile(file) {
     users: parsed.users,
     revision: typeof parsed.revision === 'number' && parsed.revision > 0 ? parsed.revision : 1,
     updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date(0).toISOString(),
+    // Identifies this add-on's data store across saves; a new install or wiped data gets a new
+    // one, so clients can tell "a different store" from "this store, restored to an older copy".
+    ...(typeof parsed.storeId === 'string' && parsed.storeId ? { storeId: parsed.storeId } : {}),
+    // Set when the server itself restored the .bak copy after damage (writes after it were lost)
+    ...(typeof parsed.recoveredAt === 'string' && !Number.isNaN(Date.parse(parsed.recoveredAt))
+      ? { recoveredAt: parsed.recoveredAt }
+      : {}),
   };
 }
 
@@ -191,7 +198,7 @@ function readPersistedState() {
   }
   if (fs.existsSync(STATE_BACKUP_FILE)) {
     try {
-      const backup = parseStateFile(STATE_BACKUP_FILE);
+      const backup = { ...parseStateFile(STATE_BACKUP_FILE), recoveredAt: new Date().toISOString() };
       writeFileDurably(STATE_FILE, JSON.stringify(backup, null, 2));
       console.warn(`[PepiLog] Restored saved state from backup (revision ${backup.revision})`);
       return backup;
@@ -439,6 +446,8 @@ const server = http.createServer(async (req, res) => {
               users: parsed.users,
               revision: nextRevision,
               updatedAt,
+              storeId: current?.storeId ?? crypto.randomUUID(),
+              ...(current?.recoveredAt ? { recoveredAt: current.recoveredAt } : {}),
             };
 
             fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -447,7 +456,7 @@ const server = http.createServer(async (req, res) => {
               writeFileDurably(STATE_BACKUP_FILE, JSON.stringify(current, null, 2));
             }
             writeFileDurably(STATE_FILE, JSON.stringify(record, null, 2));
-            return { conflict: false, revision: nextRevision, updatedAt };
+            return { conflict: false, revision: nextRevision, updatedAt, storeId: record.storeId };
           });
 
           if (outcome.conflict) {
@@ -462,6 +471,7 @@ const server = http.createServer(async (req, res) => {
             ok: true,
             revision: outcome.revision,
             updatedAt: outcome.updatedAt,
+            storeId: outcome.storeId,
           });
         } catch (err) {
           console.error('Error saving state file:', err);

@@ -33,9 +33,11 @@ import { calculateReconstitution, formatNumber, toMg } from './utils/calculation
 import {
   computeProtocolChanges,
   createProtocolEvent,
+  findVialForDose,
 } from './utils/reconstitution';
 import { doseAdjustmentId, formatScheduleLabel, toLocalDateKey } from './utils/schedule';
 import { mergeUsersThreeWay } from './utils/syncMerge';
+import { decideRemoteReconcile } from './utils/syncReconcile';
 import {
   checkAddonHealth,
   fetchRemoteUsers,
@@ -43,6 +45,7 @@ import {
   loadSyncBase,
   saveAppState,
   saveSyncBase,
+  type RemoteStateMeta,
   saveRemoteUsers,
   type ImportedData,
   type StorageMode,
@@ -179,15 +182,26 @@ export function App() {
   const [syncFailures, setSyncFailures] = useState(0);
 
   /** Records that this device and the server agree on these users at this revision. */
-  const markSynced = React.useCallback((revision: number, usersJson: string) => {
-    remoteRevisionRef.current = revision;
-    lastSyncedUsersJsonRef.current = usersJson;
-    saveSyncBase({ revision, usersJson });
-  }, []);
+  const markSynced = React.useCallback(
+    (revision: number, usersJson: string, meta: RemoteStateMeta = {}) => {
+      remoteRevisionRef.current = revision;
+      lastSyncedUsersJsonRef.current = usersJson;
+      // Remember which data store this was, so a different add-on install is never mistaken
+      // for this one restored to an older copy
+      const storeId = meta.storeId ?? loadSyncBase()?.storeId;
+      saveSyncBase({
+        revision,
+        usersJson,
+        ...(storeId ? { storeId } : {}),
+        ...(meta.updatedAt ? { serverUpdatedAt: meta.updatedAt } : {}),
+      });
+    },
+    []
+  );
 
   const applyRemoteUsers = React.useCallback(
-    (remoteUsers: UserProfile[], revision: number) => {
-      markSynced(revision, JSON.stringify(remoteUsers));
+    (remoteUsers: UserProfile[], revision: number, meta: RemoteStateMeta = {}) => {
+      markSynced(revision, JSON.stringify(remoteUsers), meta);
       setState((prev) => ({
         ...prev,
         users: remoteUsers,
@@ -204,10 +218,15 @@ export function App() {
    * merge) instead of discarding them. The merged result is saved by the next flush.
    */
   const mergeOntoRemote = React.useCallback(
-    (base: UserProfile[], remoteUsers: UserProfile[], revision: number) => {
+    (
+      base: UserProfile[],
+      remoteUsers: UserProfile[],
+      revision: number,
+      meta: RemoteStateMeta = {}
+    ) => {
       const localNow = usersRef.current;
       const merged = mergeUsersThreeWay(base, localNow, remoteUsers);
-      markSynced(revision, JSON.stringify(remoteUsers));
+      markSynced(revision, JSON.stringify(remoteUsers), meta);
       usersRef.current = merged;
       setState((prev) => {
         const users =
@@ -247,7 +266,7 @@ export function App() {
         const result = await saveRemoteUsers(snapshotUsers, remoteRevisionRef.current);
 
         if (result.status === 'ok') {
-          markSynced(result.revision, snapshotJson);
+          markSynced(result.revision, snapshotJson, result.meta);
           setSyncFailures(0);
           if (!syncPendingRef.current && JSON.stringify(usersRef.current) === snapshotJson) {
             break;
@@ -259,7 +278,8 @@ export function App() {
           mergeOntoRemote(
             parseSyncedUsers(lastSyncedUsersJsonRef.current),
             result.users,
-            result.revision
+            result.revision,
+            result.meta
           );
           if (conflictRetries >= MAX_CONFLICT_RETRIES) {
             setSyncFailures((n) => n + 1);
@@ -275,6 +295,32 @@ export function App() {
       syncInFlightRef.current = false;
     }
   }, [markSynced, mergeOntoRemote]);
+
+  /** Applies decideRemoteReconcile's verdict on a server copy (see syncReconcile.ts). */
+  const reconcileWithRemote = React.useCallback(
+    (remote: { users: UserProfile[]; revision: number; meta: RemoteStateMeta }) => {
+      const base = loadSyncBase();
+      const action = decideRemoteReconcile({ base, localUsers: usersRef.current, remote });
+      const remoteJson = JSON.stringify(remote.users);
+      if (action === 'push') {
+        // Save this device's copy over the server's (built on the server's current revision)
+        markSynced(remote.revision, remoteJson, remote.meta);
+        void flushRemoteSave();
+      } else if (action === 'merge') {
+        mergeOntoRemote(
+          parseSyncedUsers(base?.usersJson ?? ''),
+          remote.users,
+          remote.revision,
+          remote.meta
+        );
+        void flushRemoteSave();
+      } else {
+        applyRemoteUsers(remote.users, remote.revision, remote.meta);
+        setSyncFailures(0);
+      }
+    },
+    [applyRemoteUsers, flushRemoteSave, markSynced, mergeOntoRemote]
+  );
 
   /** Checks add-on availability, loads the server copy, and reconciles it with this device's state. */
   const hydrateFromRemote = React.useCallback(
@@ -317,36 +363,14 @@ export function App() {
           return;
         }
 
-        const base = loadSyncBase();
-        const localJson = JSON.stringify(usersRef.current);
-        const remoteJson = JSON.stringify(remote.users);
-        const hasUnsentLocal = Boolean(base && localJson !== base.usersJson);
-        const serverRolledBack = Boolean(base && remote.revision < base.revision);
-
-        if (hasUnsentLocal) {
-          // This device has changes the server never received (a save that failed before the
-          // app was closed, or edits made while it was loading): keep them.
-          if (serverRolledBack || (remote.revision === base!.revision && remoteJson === base!.usersJson)) {
-            markSynced(remote.revision, remoteJson);
-          } else {
-            mergeOntoRemote(parseSyncedUsers(base!.usersJson), remote.users, remote.revision);
-          }
-          void flushRemoteSave();
-        } else if (serverRolledBack) {
-          // Server restored an older .bak snapshot; re-push our newer state instead of rolling back.
-          markSynced(remote.revision, remoteJson);
-          void flushRemoteSave();
-        } else {
-          applyRemoteUsers(remote.users, remote.revision);
-          setSyncFailures(0);
-        }
+        reconcileWithRemote(remote);
       } finally {
         if (activeHydrateRef.current === run) {
           activeHydrateRef.current = null;
         }
       }
     },
-    [applyRemoteUsers, flushRemoteSave, markSynced, mergeOntoRemote]
+    [flushRemoteSave, reconcileWithRemote]
   );
 
   const retrySyncNow = React.useCallback(() => {
@@ -393,12 +417,11 @@ export function App() {
         return;
       }
       if (remote.status === 'ok') {
-        if (remote.revision < remoteRevisionRef.current) {
-          markSynced(remote.revision, JSON.stringify(remote.users));
-          void flushRemoteSave();
-        } else if (remote.revision > remoteRevisionRef.current) {
-          applyRemoteUsers(remote.users, remote.revision);
-        }
+        const base = loadSyncBase();
+        const sameStore =
+          !base?.storeId || !remote.meta.storeId || base.storeId === remote.meta.storeId;
+        if (sameStore && remote.revision === remoteRevisionRef.current) return;
+        reconcileWithRemote(remote);
       }
     };
     const onVisibilityChange = () => {
@@ -414,7 +437,7 @@ export function App() {
       window.removeEventListener('online', refreshFromRemote);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [storageMode, applyRemoteUsers, flushRemoteSave, hydrateFromRemote, markSynced]);
+  }, [storageMode, flushRemoteSave, hydrateFromRemote, reconcileWithRemote]);
 
   // Persist full state (including per-device theme & activeUserId) to localStorage and sync dark class
   useEffect(() => {
@@ -536,9 +559,31 @@ export function App() {
                 timestamp: nowIso,
               })
             : null;
+        // Keep the active vial's record in step with corrections made in the protocol form
+        const vialChanged =
+          existing.vialQuantityMg !== updatedProtocol.vialQuantityMg ||
+          existing.bacWaterMl !== updatedProtocol.bacWaterMl ||
+          existing.reconstitutedDate !== updatedProtocol.reconstitutedDate;
+        const vialHistory =
+          vialChanged && updatedProtocol.activeVialId
+            ? u.vialHistory.map((v) =>
+                v.id === updatedProtocol.activeVialId && !v.endedAt
+                  ? {
+                      ...v,
+                      protocolName: updatedProtocol.name,
+                      vialQuantityMg: updatedProtocol.vialQuantityMg,
+                      bacWaterMl: updatedProtocol.bacWaterMl,
+                      concentrationMgPerMl:
+                        updatedProtocol.vialQuantityMg / updatedProtocol.bacWaterMl,
+                      reconstitutedDate: updatedProtocol.reconstitutedDate,
+                    }
+                  : v
+              )
+            : u.vialHistory;
         return {
           ...u,
           protocols: u.protocols.map((p) => (p.id === input.id ? updatedProtocol : p)),
+          vialHistory,
           protocolHistory: event ? [event, ...u.protocolHistory] : u.protocolHistory,
         };
       }
@@ -726,6 +771,7 @@ export function App() {
       let nextVialHistory = u.vialHistory;
       let nextProtocols = u.protocols;
       let nextProtocolHistory = u.protocolHistory;
+      let nextLogs = u.logs;
 
       const newVialRecord: VialRecord = {
         id: newVialId,
@@ -775,20 +821,44 @@ export function App() {
           });
         }
 
+        const syringeSize = payload.syringeSize ?? proto.syringeSize;
         const calc = calculateReconstitution({
           vialQuantity: payload.vialQuantityMg,
           vialUnit: 'mg',
           bacWaterMl: payload.bacWaterMl,
           desiredDose: proto.doseAmount,
           doseUnit: proto.doseUnit,
-          syringeSize: proto.syringeSize,
+          syringeSize,
         });
+
+        // Recorded as mixed on an earlier day: doses logged on the days after it came from
+        // this new vial, not the one they were stamped with. Doses on the mixing day itself
+        // stay with the old vial, since they may have been drawn before mixing.
+        let movedMg = 0;
+        if (payload.reconstitutedDate < toLocalDateKey(new Date())) {
+          nextLogs = u.logs.map((l) => {
+            if (l.protocolId !== proto.id) return l;
+            const doseDate = new Date(l.timestamp);
+            if (Number.isNaN(doseDate.getTime())) return l;
+            if (toLocalDateKey(doseDate) <= payload.reconstitutedDate) return l;
+            if (l.vialId && l.vialId !== proto.activeVialId) return l;
+            movedMg += toMg(l.doseAmount, l.doseUnit);
+            const { batchNumber: _oldBatch, ...rest } = l;
+            void _oldBatch;
+            return {
+              ...rest,
+              vialId: newVialId,
+              ...(source?.batchNumber ? { batchNumber: source.batchNumber } : {}),
+            };
+          });
+        }
 
         const updatedProto: Protocol = {
           ...proto,
           vialQuantityMg: payload.vialQuantityMg,
-          remainingMg: payload.vialQuantityMg,
+          remainingMg: Math.max(0, Number((payload.vialQuantityMg - movedMg).toFixed(6))),
           bacWaterMl: payload.bacWaterMl,
+          syringeSize,
           syringeUnits: calc.valid ? Number(calc.syringeUnits.toFixed(2)) : proto.syringeUnits,
           volumeMl: calc.valid ? Number(calc.volumeToDrawMl.toFixed(4)) : proto.volumeMl,
           reconstitutedDate: payload.reconstitutedDate,
@@ -823,6 +893,7 @@ export function App() {
       return {
         ...u,
         inventory: nextInventory,
+        logs: nextLogs,
         protocols: nextProtocols,
         vialHistory: nextVialHistory,
         protocolHistory: nextProtocolHistory,
@@ -918,29 +989,32 @@ export function App() {
     } = payload;
     const doseMg = toMg(doseAmount, doseUnit);
 
-    const newLog: DoseLog = {
-      id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      protocolId: protocol.id,
-      protocolName: protocol.name,
-      doseAmount,
-      doseUnit,
-      syringeUnits,
-      volumeMl,
-      route: protocol.route,
-      siteId,
-      timestamp,
-      slotIndex,
-      ...scheduledDateKeyField(scheduledDateKey, timestamp),
-      ...(protocol.activeVialId ? { vialId: protocol.activeVialId } : {}),
-      ...(protocol.activeBatchNumber ? { batchNumber: protocol.activeBatchNumber } : {}),
-      notes,
-    };
-
+    const logId = `log-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const logDateKey = toLocalDateKey(new Date(timestamp));
 
     updateActiveUser((u) => {
       // Ignore a dose for a protocol that isn't in this profile (opened for another profile)
-      if (!u.protocols.some((p) => p.id === protocol.id)) return u;
+      const current = u.protocols.find((p) => p.id === protocol.id);
+      if (!current) return u;
+      // Stamp the vial the dose was drawn from on its date (an earlier vial for a backfilled dose)
+      const vial = findVialForDose(current, u.vialHistory, logDateKey);
+      const newLog: DoseLog = {
+        id: logId,
+        protocolId: protocol.id,
+        protocolName: protocol.name,
+        doseAmount,
+        doseUnit,
+        syringeUnits,
+        volumeMl,
+        route: protocol.route,
+        siteId,
+        timestamp,
+        slotIndex,
+        ...scheduledDateKeyField(scheduledDateKey, timestamp),
+        ...(vial ? { vialId: vial.vialId } : {}),
+        ...(vial?.batchNumber ? { batchNumber: vial.batchNumber } : {}),
+        notes,
+      };
       return {
         ...u,
         logs: [newLog, ...u.logs],
@@ -961,40 +1035,46 @@ export function App() {
     if (entries.length === 0) return;
 
     const nowMs = Date.now();
-    const newLogs: DoseLog[] = entries.map((entry, idx) => ({
-      id: `log-${nowMs}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
-      protocolId: entry.protocol.id,
-      protocolName: entry.protocol.name,
-      doseAmount: entry.doseAmount,
-      doseUnit: entry.doseUnit,
-      syringeUnits: entry.syringeUnits,
-      volumeMl: entry.volumeMl,
-      route: entry.protocol.route,
-      siteId: entry.siteId,
-      timestamp: entry.timestamp,
-      slotIndex: entry.slotIndex,
-      ...scheduledDateKeyField(entry.scheduledDateKey, entry.timestamp),
-      ...(entry.unscheduled ? { unscheduled: true } : {}),
-      ...(entry.protocol.activeVialId ? { vialId: entry.protocol.activeVialId } : {}),
-      ...(entry.protocol.activeBatchNumber ? { batchNumber: entry.protocol.activeBatchNumber } : {}),
-      notes: entry.notes,
-    }));
+    const logIds = entries.map(
+      (_, idx) => `log-${nowMs}-${idx}-${Math.random().toString(36).slice(2, 6)}`
+    );
 
     updateActiveUser((u) => {
       // Only doses for protocols in this profile (the batch was opened for this profile)
-      const profileProtocolIds = new Set(u.protocols.map((p) => p.id));
-      const profileLogs = newLogs.filter((l) => profileProtocolIds.has(l.protocolId));
-      if (profileLogs.length === 0) return u;
-      // Sum deductions per protocol only for doses belonging to that protocol's current vial
+      const protocolById = new Map(u.protocols.map((p) => [p.id, p]));
       const deductions = new Map<string, number>();
-      for (const entry of entries) {
-        const proto = u.protocols.find((p) => p.id === entry.protocol.id);
-        if (!proto) continue;
+      const profileLogs: DoseLog[] = [];
+
+      entries.forEach((entry, idx) => {
+        const current = protocolById.get(entry.protocol.id);
+        if (!current) return;
         const logDateKey = toLocalDateKey(new Date(entry.timestamp));
-        if (!belongsToCurrentVial(entry.protocol.activeVialId, logDateKey, proto)) continue;
+        // Stamp the vial the dose was drawn from on its date (an earlier vial for a backfilled dose)
+        const vial = findVialForDose(current, u.vialHistory, logDateKey);
+        profileLogs.push({
+          id: logIds[idx],
+          protocolId: entry.protocol.id,
+          protocolName: entry.protocol.name,
+          doseAmount: entry.doseAmount,
+          doseUnit: entry.doseUnit,
+          syringeUnits: entry.syringeUnits,
+          volumeMl: entry.volumeMl,
+          route: entry.protocol.route,
+          siteId: entry.siteId,
+          timestamp: entry.timestamp,
+          slotIndex: entry.slotIndex,
+          ...scheduledDateKeyField(entry.scheduledDateKey, entry.timestamp),
+          ...(entry.unscheduled ? { unscheduled: true } : {}),
+          ...(vial ? { vialId: vial.vialId } : {}),
+          ...(vial?.batchNumber ? { batchNumber: vial.batchNumber } : {}),
+          notes: entry.notes,
+        });
+        // Deduct only doses that belong to the protocol's current vial
+        if (!belongsToCurrentVial(vial?.vialId, logDateKey, current)) return;
         const doseMg = toMg(entry.doseAmount, entry.doseUnit);
-        deductions.set(proto.id, (deductions.get(proto.id) ?? 0) + doseMg);
-      }
+        deductions.set(current.id, (deductions.get(current.id) ?? 0) + doseMg);
+      });
+      if (profileLogs.length === 0) return u;
 
       return {
         ...u,

@@ -67,4 +67,34 @@ describe('/api/state durability and recovery', () => {
     expect((await fetch(`${server.baseUrl}/api/state`)).status).toBe(404);
     expect(fs.readdirSync(server.dataDir).some((f) => f.includes('.corrupt-'))).toBe(true);
   });
+
+  it('gives a new data store an ID and keeps it on every save', async () => {
+    server = await startAddonServer();
+    const first = await (await putState(server, { users: [makeUser()], baseRevision: 0 })).json();
+    expect(first.storeId).toMatch(/^[0-9a-f-]{36}$/);
+    const second = await (await putState(server, { users: [makeUser({ name: 'B' })], baseRevision: 1 })).json();
+    expect(second.storeId).toBe(first.storeId);
+    const current = await (await fetch(`${server.baseUrl}/api/state`)).json();
+    expect(current).toMatchObject({ storeId: first.storeId, revision: 2 });
+    expect(current.recoveredAt).toBeUndefined();
+  });
+
+  it('marks state it restored from its own backup, keeping the store ID', async () => {
+    server = await startAddonServer();
+    const { storeId } = await (await putState(server, { users: [makeUser()], baseRevision: 0 })).json();
+    await putState(server, { users: [makeUser({ name: 'second' })], baseRevision: 1 });
+    fs.writeFileSync(stateFile(server), '{"truncated');
+
+    const before = Date.now();
+    const restored = await (await fetch(`${server.baseUrl}/api/state`)).json();
+    expect(restored).toMatchObject({ revision: 1, storeId });
+    expect(Date.parse(restored.recoveredAt)).toBeGreaterThanOrEqual(before - 1000);
+
+    // The marker stays with later saves, so a device that synced before the damage can tell
+    const next = await (await putState(server, { users: [makeUser()], baseRevision: 1 })).json();
+    expect(next.storeId).toBe(storeId);
+    const after = await (await fetch(`${server.baseUrl}/api/state`)).json();
+    expect(after.recoveredAt).toBe(restored.recoveredAt);
+  });
 });
+

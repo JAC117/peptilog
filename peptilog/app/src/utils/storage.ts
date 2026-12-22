@@ -247,6 +247,31 @@ const SYNC_BASE_KEY = 'peptilog_sync_base_v1';
 export interface SyncBase {
   revision: number;
   usersJson: string;
+  /** The add-on data store this was synced with (absent for data saved before 2.5.1). */
+  storeId?: string;
+  /** Server time of that revision, compared with the server's automatic-recovery time. */
+  serverUpdatedAt?: string;
+}
+
+/** Store identity and timing the server reports with a revision. */
+export interface RemoteStateMeta {
+  storeId?: string;
+  updatedAt?: string;
+  /** When the server last restored its own backup copy after damage. */
+  recoveredAt?: string;
+}
+
+function readRemoteMeta(raw: unknown): RemoteStateMeta {
+  if (!isRecord(raw)) return {};
+  const meta: RemoteStateMeta = {};
+  if (typeof raw.storeId === 'string' && raw.storeId) meta.storeId = raw.storeId;
+  if (typeof raw.updatedAt === 'string' && !Number.isNaN(Date.parse(raw.updatedAt))) {
+    meta.updatedAt = raw.updatedAt;
+  }
+  if (typeof raw.recoveredAt === 'string' && !Number.isNaN(Date.parse(raw.recoveredAt))) {
+    meta.recoveredAt = raw.recoveredAt;
+  }
+  return meta;
 }
 
 export function loadSyncBase(): SyncBase | null {
@@ -257,7 +282,12 @@ export function loadSyncBase(): SyncBase | null {
     if (!parsed || typeof parsed.revision !== 'number' || typeof parsed.usersJson !== 'string') {
       return null;
     }
-    return { revision: parsed.revision, usersJson: parsed.usersJson };
+    return {
+      revision: parsed.revision,
+      usersJson: parsed.usersJson,
+      ...(typeof parsed.storeId === 'string' && parsed.storeId ? { storeId: parsed.storeId } : {}),
+      ...(typeof parsed.serverUpdatedAt === 'string' ? { serverUpdatedAt: parsed.serverUpdatedAt } : {}),
+    };
   } catch {
     return null;
   }
@@ -306,7 +336,7 @@ export async function checkAddonHealth(): Promise<{
 }
 
 export type FetchRemoteUsersResult =
-  | { status: 'ok'; users: UserProfile[]; revision: number }
+  | { status: 'ok'; users: UserProfile[]; revision: number; meta: RemoteStateMeta }
   | { status: 'empty'; revision: 0 }
   | { status: 'unavailable' };
 
@@ -339,15 +369,15 @@ export async function fetchRemoteUsers(): Promise<FetchRemoteUsersResult> {
     const users = parsed.users.map((u, i) => normalizeUser(u, i));
     const revision =
       typeof parsed.revision === 'number' && parsed.revision > 0 ? parsed.revision : 1;
-    return { status: 'ok', users, revision };
+    return { status: 'ok', users, revision, meta: readRemoteMeta(parsed) };
   } catch {
     return { status: 'unavailable' };
   }
 }
 
 export type SaveRemoteUsersResult =
-  | { status: 'ok'; revision: number }
-  | { status: 'conflict'; users: UserProfile[]; revision: number }
+  | { status: 'ok'; revision: number; meta: RemoteStateMeta }
+  | { status: 'conflict'; users: UserProfile[]; revision: number; meta: RemoteStateMeta }
   | { status: 'error' };
 
 export async function saveRemoteUsers(
@@ -373,6 +403,7 @@ export async function saveRemoteUsers(
             typeof data.state.revision === 'number' && data.state.revision > 0
               ? data.state.revision
               : 1,
+          meta: readRemoteMeta(data.state),
         };
       }
     }
@@ -381,13 +412,14 @@ export async function saveRemoteUsers(
       const data = (await res.json()) as { revision?: number } | null;
       return {
         status: 'ok',
+        meta: readRemoteMeta(data),
         revision:
           typeof data?.revision === 'number' && data.revision > 0
             ? data.revision
             : (baseRevision ?? 0) + 1,
       };
     }
-    return { status: 'ok', revision: (baseRevision ?? 0) + 1 };
+    return { status: 'ok', revision: (baseRevision ?? 0) + 1, meta: {} };
   } catch {
     return { status: 'error' };
   }
