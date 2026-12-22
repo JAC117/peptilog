@@ -133,4 +133,26 @@ describe('getDailyChecklist with deleted protocols', () => {
       ['BPC-157', 'PM Dose', false],
     ]);
   });
+
+  it('keeps completed doses visible for soft-deleted protocols even when passed unfiltered', () => {
+    const softDeleted = makeProtocol({
+      id: 'soft-del',
+      name: 'BPC-157',
+      active: false,
+      deletedAt: '2026-12-16T12:00:00.000Z',
+    });
+    const log = makeLog('l-soft', {
+      protocolId: 'soft-del',
+      protocolName: 'BPC-157',
+      timestamp: localIso('2026-12-16', 8, 0),
+      slotIndex: 0,
+    });
+
+    const checklist = getDailyChecklist([softDeleted], [log], [], '2026-12-16');
+    expect(checklist).toHaveLength(1);
+    expect(checklist[0]).toMatchObject({
+      status: 'logged',
+      protocolDeleted: true,
+    });
+  });
 });

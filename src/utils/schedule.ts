@@ -281,7 +281,7 @@ export function getDailyChecklist(
   }
 
   // Keep already-logged doses from deleted protocols on today's checklist (un-dosed slots are removed)
-  const existingProtocolIds = new Set(protocols.map((p) => p.id));
+  const existingProtocolIds = new Set(protocols.filter((p) => !p.deletedAt).map((p) => p.id));
   const deletedLogsForDay = logs
     .filter((log) => {
       if (log.unscheduled || existingProtocolIds.has(log.protocolId)) return false;

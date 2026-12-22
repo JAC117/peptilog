@@ -772,7 +772,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                   : 'active';
                 const statusMeta = VIAL_END_LABELS[statusKey];
                 const usage = computeVialUsage(vial, logs, todayKey);
-                const endDateStr = vial.endedAt ? vial.endedAt.slice(0, 10) : 'Present';
+                const endDateStr = vial.endedAt ? toLocalDateKey(new Date(vial.endedAt)) : 'Present';
 
                 return (
                   <div

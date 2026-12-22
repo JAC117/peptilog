@@ -558,7 +558,7 @@ export function exportVialHistoryAsCsv(
         v.batchNumber ?? '',
         v.vendor ?? '',
         v.reconstitutedDate,
-        v.endedAt ? v.endedAt.slice(0, 10) : '',
+        v.endedAt ? toLocalDateKey(new Date(v.endedAt)) : '',
         v.endReason ?? 'active',
         usage.ageDays,
         usage.dosesLogged,
@@ -568,7 +568,7 @@ export function exportVialHistoryAsCsv(
     });
 
   const csv = [headers.join(','), ...rows.map((r) => r.map(escapeCsv).join(','))].join('\n');
-  const dateStr = new Date().toISOString().slice(0, 10);
+  const dateStr = toLocalDateKey(new Date());
   downloadFile(
     csv,
     `pepilog${userFilenameSlug(userName)}-vials-${dateStr}.csv`,
