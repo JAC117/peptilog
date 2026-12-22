@@ -36,6 +36,7 @@ import {
   formatRelativeDayTime,
   formatScheduleLabel,
   formatScheduledDayLabel,
+  getDailyChecklist,
   getLogScheduleDateKey,
   getScheduledSlotsForDate,
   getSlotStatus,
@@ -208,12 +209,10 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
       // Skipped doses are excluded from what was due that day
       const skipped = slots.filter((s) => getSlotStatus(s) === 'skipped').length;
       const scheduled = slots.length - skipped;
-      // Extra (unscheduled) doses only count toward days with nothing else due
+      // Count filled scheduled slots when scheduled > 0 so duplicate logs on one slot can't mask a missed slot;
+      // on rest/unscheduled days, count any logs taken for that day.
       const loggedSlots = slots.filter((s) => Boolean(s.logged)).length;
-      const completed =
-        scheduled > 0
-          ? Math.max(loggedSlots, dayLogs.filter((l) => !l.unscheduled).length)
-          : dayLogs.length;
+      const completed = scheduled > 0 ? loggedSlots : dayLogs.length;
       const isFuture = key > todayKey;
       const isToday = key === todayKey;
 
@@ -231,14 +230,11 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
     return cells;
   }, [viewMonth, protocols, logs, doseAdjustments, todayKey]);
 
-  // Skipped and deferred doses for the selected day
+  // Skipped and deferred doses for the selected day (including doses deferred to it from earlier days)
   const selectedDayAdjustedSlots = useMemo(() => {
     if (!selectedDayKey) return [];
-    return getScheduledSlotsForDate(protocols, logs, selectedDayKey, doseAdjustments).filter(
-      (slot) => {
-        const status = getSlotStatus(slot);
-        return status === 'skipped' || status === 'deferred';
-      }
+    return getDailyChecklist(protocols, logs, doseAdjustments, selectedDayKey).filter(
+      (item) => item.status === 'skipped' || item.status === 'deferred'
     );
   }, [selectedDayKey, protocols, logs, doseAdjustments]);
 
@@ -550,6 +546,8 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                         </span>
                         <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[11px]">
                           {slot.slotLabel}
+                          {slot.carriedOver &&
+                            ` · from ${formatScheduledDayLabel(slot.scheduledDateKey, todayKey)}`}
                         </span>
                         {adj.kind === 'skipped' ? (
                           <span className="text-amber-700 dark:text-amber-300 font-medium">

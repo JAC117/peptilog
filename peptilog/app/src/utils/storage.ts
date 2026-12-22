@@ -10,7 +10,7 @@ import type {
   VialRecord,
 } from '../types';
 import { computeVialUsage } from './reconstitution';
-import { doseAdjustmentId } from './schedule';
+import { doseAdjustmentId, toLocalDateKey } from './schedule';
 import { createSeedData } from './seedData';
 import { normalizeZoneId, ZONE_MAP } from './sites';
 
@@ -88,6 +88,27 @@ function normalizeProtocolHistory(raw: unknown): ProtocolEvent[] {
   return valid;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function normalizeLogs(raw: unknown): DoseLog[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(isRecord).map((l) => ({
+    ...(l as unknown as DoseLog),
+    siteId: typeof l.siteId === 'string' ? normalizeZoneId(l.siteId) : 'abd-lu',
+  }));
+}
+
+function normalizeDisabledSites(raw: unknown): InjectionZoneId[] {
+  if (!Array.isArray(raw)) return [];
+  return Array.from(
+    new Set(
+      raw.filter((s): s is string => typeof s === 'string' && s.length > 0).map((s) => normalizeZoneId(s))
+    )
+  );
+}
+
 function normalizeDoseAdjustments(raw: unknown): DoseAdjustment[] {
   if (!Array.isArray(raw)) return [];
   const byId = new Map<string, DoseAdjustment>();
@@ -120,24 +141,32 @@ function normalizeDoseAdjustments(raw: unknown): DoseAdjustment[] {
 }
 
 function normalizeUser(raw: Partial<UserProfile>, fallbackIndex = 0): UserProfile {
-  const logs = Array.isArray(raw.logs)
-    ? raw.logs.map((l) => ({ ...l, siteId: normalizeZoneId(l.siteId) }))
-    : [];
-  const disabledSites = Array.isArray(raw.disabledSites)
-    ? Array.from(new Set(raw.disabledSites.map((s) => normalizeZoneId(s))))
-    : [];
+  const safeRaw: Partial<UserProfile> = isRecord(raw) ? raw : {};
   return {
-    id: typeof raw.id === 'string' && raw.id ? raw.id : `user-${Date.now()}-${fallbackIndex}`,
-    name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : `User ${fallbackIndex + 1}`,
-    avatarColor: typeof raw.avatarColor === 'string' && raw.avatarColor ? raw.avatarColor : '#0d9488',
-    protocols: Array.isArray(raw.protocols) ? raw.protocols : [],
-    logs,
-    disabledSites,
-    inventory: Array.isArray(raw.inventory) ? raw.inventory : [],
-    doseAdjustments: normalizeDoseAdjustments(raw.doseAdjustments),
-    vialHistory: normalizeVialHistory(raw.vialHistory),
-    protocolHistory: normalizeProtocolHistory(raw.protocolHistory),
-    isSampleData: Boolean(raw.isSampleData),
+    id:
+      typeof safeRaw.id === 'string' && safeRaw.id
+        ? safeRaw.id
+        : `user-${Date.now()}-${fallbackIndex}`,
+    name:
+      typeof safeRaw.name === 'string' && safeRaw.name.trim()
+        ? safeRaw.name.trim()
+        : `User ${fallbackIndex + 1}`,
+    avatarColor:
+      typeof safeRaw.avatarColor === 'string' && safeRaw.avatarColor
+        ? safeRaw.avatarColor
+        : '#0d9488',
+    protocols: Array.isArray(safeRaw.protocols)
+      ? (safeRaw.protocols.filter(isRecord) as unknown as Protocol[])
+      : [],
+    logs: normalizeLogs(safeRaw.logs),
+    disabledSites: normalizeDisabledSites(safeRaw.disabledSites),
+    inventory: Array.isArray(safeRaw.inventory)
+      ? (safeRaw.inventory.filter(isRecord) as unknown as UserProfile['inventory'])
+      : [],
+    doseAdjustments: normalizeDoseAdjustments(safeRaw.doseAdjustments),
+    vialHistory: normalizeVialHistory(safeRaw.vialHistory),
+    protocolHistory: normalizeProtocolHistory(safeRaw.protocolHistory),
+    isSampleData: Boolean(safeRaw.isSampleData),
   };
 }
 
@@ -438,7 +467,7 @@ export function exportStateAsJson(state: AppState): void {
       activeUserId: state.activeUserId,
     },
   };
-  const dateStr = new Date().toISOString().slice(0, 10);
+  const dateStr = toLocalDateKey(new Date());
   downloadFile(JSON.stringify(payload, null, 2), `pepilog-backup-${dateStr}.json`, 'application/json');
 }
 
@@ -482,7 +511,7 @@ export function exportLogsAsCsv(logs: DoseLog[], userName?: string): void {
     ]);
 
   const csv = [headers.join(','), ...rows.map((r) => r.map(escapeCsv).join(','))].join('\n');
-  const dateStr = new Date().toISOString().slice(0, 10);
+  const dateStr = toLocalDateKey(new Date());
   downloadFile(csv, `pepilog${userFilenameSlug(userName)}-logs-${dateStr}.csv`, 'text/csv;charset=utf-8;');
 }
 
@@ -556,15 +585,22 @@ export function parseImportedJson(
 ): { ok: true; data: ImportedData } | { ok: false; error: string } {
   try {
     const parsed = JSON.parse(text);
-    const source = parsed.data ?? parsed;
+    const source = isRecord(parsed) && isRecord(parsed.data) ? parsed.data : parsed;
+    if (!isRecord(source)) {
+      return { ok: false, error: 'Invalid backup format: expected a JSON object.' };
+    }
 
     // Multi-user v2 backup
     if (Array.isArray(source.users) && source.users.length > 0) {
-      const users = source.users.map((u: Partial<UserProfile>, idx: number) =>
-        normalizeUser({ ...u, isSampleData: false }, idx)
+      const validUsers = source.users.filter(isRecord);
+      if (validUsers.length === 0) {
+        return { ok: false, error: 'Invalid backup format: users array contains no valid profiles.' };
+      }
+      const users = validUsers.map((u, idx) =>
+        normalizeUser({ ...(u as Partial<UserProfile>), isSampleData: false }, idx)
       );
       const activeUserId = users.some((u: UserProfile) => u.id === source.activeUserId)
-        ? source.activeUserId
+        ? (source.activeUserId as string)
         : users[0].id;
       return { ok: true, data: { kind: 'multi', users, activeUserId } };
     }
@@ -577,11 +613,9 @@ export function parseImportedJson(
       ok: true,
       data: {
         kind: 'single',
-        protocols: source.protocols,
-        logs: source.logs.map((l: DoseLog) => ({ ...l, siteId: normalizeZoneId(l.siteId) })),
-        disabledSites: Array.isArray(source.disabledSites)
-          ? Array.from(new Set(source.disabledSites.map((s: string) => normalizeZoneId(s))))
-          : [],
+        protocols: source.protocols.filter(isRecord) as unknown as Protocol[],
+        logs: normalizeLogs(source.logs),
+        disabledSites: normalizeDisabledSites(source.disabledSites),
       },
     };
   } catch {

@@ -204,6 +204,60 @@ describe('mergeUsersThreeWay', () => {
     expect(merged[0].doseAdjustments).toEqual([remoteNew]);
   });
 
+  it('detects a same-day vial reconstitution via vialResetAt instead of re-deducting old doses', () => {
+    const base = [
+      makeUser({
+        protocols: [makeProtocol({ remainingMg: 1, reconstitutedDate: '2026-12-16' })],
+      }),
+    ];
+    const local = [
+      makeUser({
+        protocols: [
+          makeProtocol({
+            remainingMg: 5,
+            reconstitutedDate: '2026-12-16',
+            vialResetAt: '2026-12-16T18:00:00.000Z',
+          }),
+        ],
+      }),
+    ];
+    const remote = [
+      makeUser({
+        protocols: [makeProtocol({ remainingMg: 0.75, reconstitutedDate: '2026-12-16' })],
+      }),
+    ];
+    const merged = mergeUsersThreeWay(base, local, remote);
+    expect(merged[0].protocols[0]).toMatchObject({
+      remainingMg: 5,
+      reconstitutedDate: '2026-12-16',
+      vialResetAt: '2026-12-16T18:00:00.000Z',
+    });
+  });
+
+  it('does not produce a skipped+future-deferredUntil hybrid when one device skips and another re-defers', () => {
+    const baseAdj = makeAdjustment({
+      dateKey: '2026-12-16',
+      kind: 'deferred',
+      deferredUntil: '2026-12-16T20:00:00.000Z',
+    });
+    const localReDeferred = makeAdjustment({
+      dateKey: '2026-12-16',
+      kind: 'deferred',
+      deferredUntil: '2026-12-17T08:00:00.000Z',
+    });
+    const remoteSkipped = makeAdjustment({
+      dateKey: '2026-12-16',
+      kind: 'skipped',
+      reason: 'Traveling',
+    });
+    const merged = mergeUsersThreeWay(
+      [makeUser({ doseAdjustments: [baseAdj] })],
+      [makeUser({ doseAdjustments: [localReDeferred] })],
+      [makeUser({ doseAdjustments: [remoteSkipped] })]
+    );
+    expect(merged[0].doseAdjustments).toEqual([localReDeferred]);
+  });
+
   it('tolerates a base saved before skip/defer data existed', () => {
     const { doseAdjustments: _omit, ...legacyBase } = makeUser();
     void _omit;

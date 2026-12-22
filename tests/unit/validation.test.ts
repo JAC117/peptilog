@@ -40,9 +40,14 @@ describe('validateProtocolForm', () => {
 });
 
 describe('parseDatetimeLocal', () => {
-  it('parses a normal value and rejects empty or unrepresentable ones', () => {
+  it('parses valid values and rejects empty, rollover, or unrepresentable ones', () => {
     expect(parseDatetimeLocal('2026-12-19T08:30')?.getHours()).toBe(8);
+    expect(parseDatetimeLocal('2026-12-19T08:30:45')?.getSeconds()).toBe(45);
     expect(parseDatetimeLocal('')).toBeNull();
+    // Calendar rollover dates must be rejected rather than silently shifted into the next month
+    expect(parseDatetimeLocal('2026-02-30T10:00')).toBeNull();
+    expect(parseDatetimeLocal('2026-04-31T08:00')).toBeNull();
+    expect(parseDatetimeLocal('2026-12-19T25:00')).toBeNull();
     // The field accepts 5+ digit years (e.g. a typo'd "20266"), which Date can't parse
     expect(parseDatetimeLocal('20266-12-19T08:00')).toBeNull();
     expect(parseDatetimeLocal('275760-09-13T00:00')).toBeNull();

@@ -25,6 +25,7 @@ import {
   RECONSTITUTION_MAX_DAYS,
   toLocalDateKey,
 } from '../utils/schedule';
+import { useCurrentDate } from '../utils/useCurrentDate';
 
 interface InventoryViewProps {
   items: InventoryItem[];
@@ -77,7 +78,8 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   onOpenReconstitute,
   onEndFridgeItem,
 }) => {
-  const todayKey = useMemo(() => toLocalDateKey(new Date()), []);
+  const today = useCurrentDate();
+  const todayKey = toLocalDateKey(today);
   const [locationFilter, setLocationFilter] = useState<'all' | StorageLocation>('all');
   const [formFilter, setFormFilter] = useState<'all' | InventoryForm>('all');
   const [searchQuery, setSearchQuery] = useState('');

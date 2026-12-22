@@ -135,6 +135,8 @@ const LogDoseForm: React.FC<LogDoseFormProps> = ({
 
   const selectedState = zoneStates[siteId];
   const siteSuitsRoute = zoneSupportsRoutes(siteId, [protocol.route]);
+  const recommendedSuitsRoute =
+    recommended !== null && zoneSupportsRoutes(recommended.meta.id, [protocol.route]);
   const parsedTime = timestampLocal ? parseDatetimeLocal(timestampLocal) : null;
   const timeInvalid = timestampLocal !== '' && parsedTime === null;
   const canSubmit = effectiveCalc.valid && siteSuitsRoute && !timeInvalid;
@@ -321,7 +323,7 @@ const LogDoseForm: React.FC<LogDoseFormProps> = ({
                 <label htmlFor="log-site" className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                   Injection Site
                 </label>
-                {recommended && siteId === recommended.meta.id && (
+                {recommendedSuitsRoute && recommended && siteId === recommended.meta.id && (
                   <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-700 dark:text-teal-300">
                     <Sparkles className="w-3 h-3" /> Recommended
                   </span>
@@ -474,7 +476,7 @@ const LogDoseForm: React.FC<LogDoseFormProps> = ({
                   <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-px" />
                   {ZONE_MAP[siteId]?.label ?? 'This site'} can&apos;t be used for {protocol.route} injections.
                 </span>
-                {recommended && (
+                {recommendedSuitsRoute && recommended && (
                   <button
                     type="button"
                     onClick={() => chooseSite(recommended.meta.id)}
@@ -482,6 +484,11 @@ const LogDoseForm: React.FC<LogDoseFormProps> = ({
                   >
                     Use recommended ({recommended.meta.shortLabel})
                   </button>
+                )}
+                {!recommendedSuitsRoute && (
+                  <span className="text-slate-500 dark:text-slate-400">
+                    Enable a compatible site on the Body Map to log this route.
+                  </span>
                 )}
               </div>
             )}

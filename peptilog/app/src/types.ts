@@ -44,6 +44,8 @@ export interface Protocol {
   reconstitutedDate: string; // YYYY-MM-DD
   /** ISO 8601 timestamp of the latest reconstitution (disambiguates same-day vial swaps). */
   reconstitutedAt?: string;
+  /** ISO timestamp of the last "New Vial" reset so same-day resets are detected during sync merges (v2.3.1 compat). */
+  vialResetAt?: string;
   /** Unique ID of the currently active reconstituted vial (matches VialRecord.id and DoseLog.vialId). */
   activeVialId?: string;
   /** Optional link to the active reconstituted InventoryItem in cold storage. */

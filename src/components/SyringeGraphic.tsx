@@ -17,15 +17,17 @@ export const SyringeGraphic: React.FC<SyringeGraphicProps> = ({
   exceedsSyringe,
   valid,
 }) => {
-  // Barrel coordinate geometry (horizontal clinical syringe)
+  // Barrel coordinate geometry (horizontal clinical syringe).
+  // Reserve 16px at the flange end so the 14px stopper stays inside the barrel at 100% fill.
   const barrelX = 110;
   const barrelWidth = 340;
+  const scaleWidth = barrelWidth - 16;
   const barrelY = 48;
   const barrelHeight = 64;
 
   const clampedUnits = valid ? Math.min(maxSyringeUnits, Math.max(0, syringeUnits)) : 0;
   const fillRatio = maxSyringeUnits > 0 ? clampedUnits / maxSyringeUnits : 0;
-  const fillWidth = fillRatio * barrelWidth;
+  const fillWidth = fillRatio * scaleWidth;
   const stopperX = barrelX + fillWidth;
 
   // Tick mark configuration per syringe size
@@ -34,7 +36,7 @@ export const SyringeGraphic: React.FC<SyringeGraphicProps> = ({
 
   const ticks: Array<{ unit: number; x: number; isMajor: boolean; isMid: boolean }> = [];
   for (let u = 0; u <= maxSyringeUnits; u += minorStep) {
-    const x = barrelX + (u / maxSyringeUnits) * barrelWidth;
+    const x = barrelX + (u / maxSyringeUnits) * scaleWidth;
     const isMajor = u % majorStep === 0;
     const isMid = !isMajor && u % (majorStep / 2) === 0;
     ticks.push({ unit: u, x, isMajor, isMid });

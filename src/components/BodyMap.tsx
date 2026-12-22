@@ -15,6 +15,7 @@ import {
   getRecommendedSite,
   INJECTION_ZONES,
 } from '../utils/sites';
+import { useCurrentDate } from '../utils/useCurrentDate';
 import { AnatomicalSvg, STATUS_COLORS } from './AnatomicalSvg';
 
 interface BodyMapProps {
@@ -28,18 +29,19 @@ export const BodyMap: React.FC<BodyMapProps> = ({
   disabledSites,
   onToggleDisableSite,
 }) => {
+  const now = useCurrentDate();
   const [viewSide, setViewSide] = useState<'front' | 'back'>('front');
   const [routeFilter, setRouteFilter] = useState<'All' | Route>('All');
   const [selectedZoneId, setSelectedZoneId] = useState<InjectionZoneId>('abd-lu');
 
   const zoneStates = useMemo(
-    () => computeZoneStates(logs, disabledSites),
-    [logs, disabledSites]
+    () => computeZoneStates(logs, disabledSites, now),
+    [logs, disabledSites, now]
   );
 
   const recommended = useMemo(
-    () => getRecommendedSite(logs, disabledSites, routeFilter === 'All' ? undefined : routeFilter),
-    [logs, disabledSites, routeFilter]
+    () => getRecommendedSite(logs, disabledSites, routeFilter === 'All' ? undefined : routeFilter, now),
+    [logs, disabledSites, routeFilter, now]
   );
 
   const selectedState = zoneStates[selectedZoneId];

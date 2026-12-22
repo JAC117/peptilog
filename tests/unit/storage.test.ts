@@ -98,4 +98,18 @@ describe('importing dose adjustments', () => {
     expect(cleaned.protocolHistory).toHaveLength(1);
     expect(cleaned.protocolHistory[0].id).toBe('e1');
   });
+
+  it('drops null or non-object entries in imported logs, protocols, and disabledSites without throwing', () => {
+    const [user] = importUsers([
+      {
+        ...makeUser(),
+        protocols: [null, 'bad', makeUser().protocols[0]],
+        logs: [null, 42, { id: 'l1', siteId: 123 }],
+        disabledSites: [null, 99, 'abd-lu'],
+      },
+    ]);
+    expect(user.protocols).toHaveLength(1);
+    expect(user.logs).toEqual([{ id: 'l1', siteId: 'abd-lu' }]);
+    expect(user.disabledSites).toEqual(['abd-lu']);
+  });
 });

@@ -105,6 +105,8 @@ export function App() {
 
   const usersRef = useRef<UserProfile[]>(state.users);
   const remoteEnabledRef = useRef(false);
+  const healthCheckedRef = useRef(false);
+  const activeHydrateRef = useRef<{ cancelled: boolean } | null>(null);
   const remoteRevisionRef = useRef(0);
   const lastSyncedUsersJsonRef = useRef('');
   const syncInFlightRef = useRef(false);
@@ -259,7 +261,10 @@ export function App() {
             result.users,
             result.revision
           );
-          if (conflictRetries >= MAX_CONFLICT_RETRIES) break;
+          if (conflictRetries >= MAX_CONFLICT_RETRIES) {
+            setSyncFailures((n) => n + 1);
+            break;
+          }
         } else {
           // Network error or server error: keep the changes locally and retry with backoff
           setSyncFailures((n) => n + 1);
@@ -271,35 +276,74 @@ export function App() {
     }
   }, [markSynced, mergeOntoRemote]);
 
-  /** Loads the server copy and reconciles it with this device's state. */
+  /** Checks add-on availability, loads the server copy, and reconciles it with this device's state. */
   const hydrateFromRemote = React.useCallback(
-    async (isCancelled: () => boolean = () => false) => {
-      const remote = await fetchRemoteUsers();
-      if (isCancelled()) return;
-      if (remote.status === 'unavailable') {
-        setSyncFailures((n) => n + 1);
-        return;
-      }
-      remoteEnabledRef.current = true;
-      if (remote.status === 'empty') {
-        remoteRevisionRef.current = 0;
-        void flushRemoteSave();
-        return;
-      }
-
-      const base = loadSyncBase();
-      if (base && JSON.stringify(usersRef.current) !== base.usersJson) {
-        // This device has changes the server never received (a save that failed before the
-        // app was closed, or edits made while it was loading): keep them.
-        if (remote.revision === base.revision) {
-          markSynced(remote.revision, JSON.stringify(remote.users));
-        } else {
-          mergeOntoRemote(parseSyncedUsers(base.usersJson), remote.users, remote.revision);
+    async (run: { cancelled: boolean } = { cancelled: false }) => {
+      if (activeHydrateRef.current && !activeHydrateRef.current.cancelled) return;
+      activeHydrateRef.current = run;
+      try {
+        if (!healthCheckedRef.current) {
+          const health = await checkAddonHealth();
+          if (run.cancelled) return;
+          if (!health.available) {
+            if (loadSyncBase() !== null) {
+              // This browser previously synced with Home Assistant: keep retrying until reachable
+              setStorageMode('ha-server');
+              setSyncFailures((n) => n + 1);
+            } else {
+              setStorageMode('local');
+            }
+            return;
+          }
+          healthCheckedRef.current = true;
+          if (!health.persistOnServer) {
+            setStorageMode('ha-local');
+            setSyncFailures(0);
+            return;
+          }
+          setStorageMode('ha-server');
         }
-        void flushRemoteSave();
-      } else {
-        applyRemoteUsers(remote.users, remote.revision);
-        setSyncFailures(0);
+
+        const remote = await fetchRemoteUsers();
+        if (run.cancelled) return;
+        if (remote.status === 'unavailable') {
+          setSyncFailures((n) => n + 1);
+          return;
+        }
+        remoteEnabledRef.current = true;
+        if (remote.status === 'empty') {
+          remoteRevisionRef.current = 0;
+          void flushRemoteSave();
+          return;
+        }
+
+        const base = loadSyncBase();
+        const localJson = JSON.stringify(usersRef.current);
+        const remoteJson = JSON.stringify(remote.users);
+        const hasUnsentLocal = Boolean(base && localJson !== base.usersJson);
+        const serverRolledBack = Boolean(base && remote.revision < base.revision);
+
+        if (hasUnsentLocal) {
+          // This device has changes the server never received (a save that failed before the
+          // app was closed, or edits made while it was loading): keep them.
+          if (serverRolledBack || (remote.revision === base!.revision && remoteJson === base!.usersJson)) {
+            markSynced(remote.revision, remoteJson);
+          } else {
+            mergeOntoRemote(parseSyncedUsers(base!.usersJson), remote.users, remote.revision);
+          }
+          void flushRemoteSave();
+        } else if (serverRolledBack) {
+          // Server restored an older .bak snapshot; re-push our newer state instead of rolling back.
+          markSynced(remote.revision, remoteJson);
+          void flushRemoteSave();
+        } else {
+          applyRemoteUsers(remote.users, remote.revision);
+          setSyncFailures(0);
+        }
+      } finally {
+        if (activeHydrateRef.current === run) {
+          activeHydrateRef.current = null;
+        }
       }
     },
     [applyRemoteUsers, flushRemoteSave, markSynced, mergeOntoRemote]
@@ -311,23 +355,12 @@ export function App() {
 
   // Detect Home Assistant add-on backend and hydrate/seed persistent /data storage
   useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      const health = await checkAddonHealth();
-      if (cancelled) return;
-      if (!health.available) {
-        setStorageMode('local');
-        return;
-      }
-      if (!health.persistOnServer) {
-        setStorageMode('ha-local');
-        return;
-      }
-      setStorageMode('ha-server');
-      await hydrateFromRemote(() => cancelled);
+    const run = { cancelled: false };
+    void (async () => {
+      await hydrateFromRemote(run);
     })();
     return () => {
-      cancelled = true;
+      run.cancelled = true;
     };
   }, [hydrateFromRemote]);
 
@@ -354,8 +387,18 @@ export function App() {
         return;
       }
       const remote = await fetchRemoteUsers();
-      if (remote.status === 'ok' && remote.revision !== remoteRevisionRef.current) {
-        applyRemoteUsers(remote.users, remote.revision);
+      if (syncInFlightRef.current) return;
+      if (JSON.stringify(usersRef.current) !== lastSyncedUsersJsonRef.current) {
+        void flushRemoteSave();
+        return;
+      }
+      if (remote.status === 'ok') {
+        if (remote.revision < remoteRevisionRef.current) {
+          markSynced(remote.revision, JSON.stringify(remote.users));
+          void flushRemoteSave();
+        } else if (remote.revision > remoteRevisionRef.current) {
+          applyRemoteUsers(remote.users, remote.revision);
+        }
       }
     };
     const onVisibilityChange = () => {
@@ -371,7 +414,7 @@ export function App() {
       window.removeEventListener('online', refreshFromRemote);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [storageMode, applyRemoteUsers, flushRemoteSave, hydrateFromRemote]);
+  }, [storageMode, applyRemoteUsers, flushRemoteSave, hydrateFromRemote, markSynced]);
 
   // Persist full state (including per-device theme & activeUserId) to localStorage and sync dark class
   useEffect(() => {
@@ -750,6 +793,7 @@ export function App() {
           volumeMl: calc.valid ? Number(calc.volumeToDrawMl.toFixed(4)) : proto.volumeMl,
           reconstitutedDate: payload.reconstitutedDate,
           reconstitutedAt: nowIso,
+          vialResetAt: nowIso,
           activeVialId: newVialId,
           activeInventoryItemId: createdFridgeId,
           activeBatchNumber: source?.batchNumber,

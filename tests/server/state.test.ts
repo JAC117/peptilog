@@ -42,4 +42,17 @@ describe('/api/state revisions', () => {
     const res = await putState({ users: [], baseRevision: 2 });
     expect(res.status).toBe(400);
   });
+
+  it('returns 409 when baseRevision is omitted on existing state and 400 when invalid', async () => {
+    const omitted = await putState({ users: [makeUser({ name: 'blind-overwrite' })] });
+    expect(omitted.status).toBe(409);
+
+    const invalid = await putState({ users: [makeUser()], baseRevision: -1 });
+    expect(invalid.status).toBe(400);
+  });
+
+  it('does not treat leading double-slash paths as a protocol-relative host', async () => {
+    const res = await fetch(`${server.baseUrl}//assets/missing-chunk.js`);
+    expect(res.status).toBe(404);
+  });
 });

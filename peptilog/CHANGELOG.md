@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.4.0
+
+- **Unified vial reconstitution & cold storage linking:** **Protocols → New Vial**, **Storage → Pull 1 → Fridge**, and **Calculator → Apply to Existing Protocol…** now open a single `ReconstituteVialModal` with FEFO-sorted backup vial selection, expiration warnings, live old→new draw previews, optional diluent reference, previous-vial finishing, and double-submit protection.
+- **Vial History & dose traceability:** tracks every reconstituted vial (`vialHistory`) with mix/end dates, concentration, lot/vendor/diluent, duration alerts (>28 days), doses drawn, and CSV export (`Vial ID` and `Batch #` appended after `Notes` to preserve existing column positions). Dose logs stamp `vialId` and `batchNumber` so same-day vial swaps never mis-restore old doses.
+- **Protocol History & Undo/Restore:** deleting a protocol now soft-deletes it (preserving `doseAdjustments` and historical logs), shows an **Undo** toast, and lists deleted protocols in **History → Protocols → Recently Deleted** with **Restore** (paused/active) and **Delete Forever**.
+- **Inventory & History fixes:** fixed false `"Low Stock (1 left)"` alerts on single reconstituted fridge vials, separated Storage KPIs, added `BAC Water (mL)` and `strengthAmount > 0` validation in `InventoryModal`, excluded soft-deleted protocols from `UserSwitcher` counts and `.ics` schedule exports, reset conflicting filters on **View doses**, and labeled deferred doses (`for <day>`) strictly on the day actually taken in History.
+- **Includes all v2.3.1 fixes:** hardened sync/recovery, `mergeDoseAdjustment`, `loggedSlots` calendar counting, carried-over deferred adjustments in History, stub preservation for permanently deleted protocol logs in Today's Doses, stricter date/form/server validation, `useCurrentDate()` in Storage and Body Map, syringe graphic & SVG keyboard accessibility fixes, and `DOCS.md` update.
+
+## 2.3.1
+
+- **Hardened Home Assistant sync & recovery:** prevented overlapping startup hydrations, retried connection when `/api/health` fails on a previously synced device, re-pushed newer local state after a server `.bak` rollback instead of reverting, and retried after repeated sync conflicts.
+- **Improved three-way conflict merges:** prevented concurrent skip vs. defer-time edits from producing invalid hybrid entries, and tracked same-day **New Vial** resets (`vialResetAt`) so prior-vial deductions aren't re-applied.
+- **Fixed History calendar & log filtering:** duplicate logs on one slot no longer mark a missed slot complete, clicking a day with a deferred dose now lists that dose in the log table, and target days show carried-over deferred adjustments.
+- **Fixed exports, forms & server validation:** JSON/CSV backup filenames now use the local calendar date, `.ics` schedule exports include doses deferred from earlier days, `parseDatetimeLocal` rejects calendar-rollover dates (e.g. Feb 30), Protocol form saves exact validated vial/water amounts without silent clamping, **Use recommended** only appears when a route-compatible site is enabled, `PUT /api/state` requires matching `baseRevision` on existing state, and `//` request paths no longer confuse URL parsing.
+- **Kept completed doses in Today's Doses when a protocol is deleted:** deleting a protocol now only removes doses that haven't been logged yet; any dose already completed today stays on the checklist marked as `Removed protocol`.
+- **Refreshed live dates & polish:** Storage and Body Map views refresh past midnight, Skip/Defer re-checks wall-clock time on submit, syringe stopper stays inside the barrel at 100% fill, SVG body map zones support keyboard navigation, and `DOCS.md` now uses the plain repository URL.
+
 ## 2.3.0
 
 - **Fixed schedules drifting by a day after a daylight-saving change.** From the spring change until autumn, every-other-day and cycling schedules (and vial age, Storage tab day counts, and "Today/Tomorrow/Yesterday" labels) were off by one in time zones with daylight saving; every-other-day also skipped a dose at the spring change and doubled one in autumn. Days are now counted on calendar dates.

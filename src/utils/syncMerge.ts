@@ -1,4 +1,4 @@
-import type { InjectionZoneId, InventoryItem, Protocol, UserProfile } from '../types';
+import type { DoseAdjustment, InjectionZoneId, InventoryItem, Protocol, UserProfile } from '../types';
 
 /**
  * Three-way merge used when a save to the Home Assistant add-on is rejected with a
@@ -101,10 +101,12 @@ function mergeEntityList<T extends { id: string }>(
 function mergeProtocol(b: Protocol, l: Protocol, r: Protocol): Protocol {
   const localReset =
     (l.activeVialId !== b.activeVialId && Boolean(l.activeVialId)) ||
-    l.reconstitutedDate !== b.reconstitutedDate;
+    l.reconstitutedDate !== b.reconstitutedDate ||
+    l.vialResetAt !== b.vialResetAt;
   const remoteReset =
     (r.activeVialId !== b.activeVialId && Boolean(r.activeVialId)) ||
-    r.reconstitutedDate !== b.reconstitutedDate;
+    r.reconstitutedDate !== b.reconstitutedDate ||
+    r.vialResetAt !== b.vialResetAt;
   // Combine vial deductions from both devices only while both still track the same vial
   const merged = mergeFields(b, l, r, localReset || remoteReset ? [] : ['remainingMg']);
   const applyResetFrom = (winner: Protocol) => {
@@ -112,6 +114,8 @@ function mergeProtocol(b: Protocol, l: Protocol, r: Protocol): Protocol {
     merged.remainingMg = winner.remainingMg;
     if (winner.reconstitutedAt !== undefined) merged.reconstitutedAt = winner.reconstitutedAt;
     else delete merged.reconstitutedAt;
+    if (winner.vialResetAt !== undefined) merged.vialResetAt = winner.vialResetAt;
+    else delete merged.vialResetAt;
     if (winner.activeVialId !== undefined) merged.activeVialId = winner.activeVialId;
     else delete merged.activeVialId;
     if (winner.activeInventoryItemId !== undefined) {
@@ -131,6 +135,17 @@ function mergeProtocol(b: Protocol, l: Protocol, r: Protocol): Protocol {
     Math.max(merged.vialQuantityMg, 0)
   );
   return merged;
+}
+
+function mergeDoseAdjustment(
+  b: DoseAdjustment,
+  l: DoseAdjustment,
+  r: DoseAdjustment
+): DoseAdjustment {
+  // When both devices edited the same slot and disagree on skipped vs. deferred, take this
+  // device's complete decision rather than mixing fields (e.g. a skipped slot with a future deferredUntil).
+  if (l.kind !== r.kind) return l;
+  return mergeFields(b, l, r);
 }
 
 function mergeInventoryItem(b: InventoryItem, l: InventoryItem, r: InventoryItem): InventoryItem {
@@ -162,12 +177,12 @@ function mergeUser(b: UserProfile, l: UserProfile, r: UserProfile): UserProfile 
     inventory: mergeEntityList(b.inventory, l.inventory, r.inventory, mergeInventoryItem, 'append'),
     disabledSites: mergeSiteSet(b.disabledSites, l.disabledSites, r.disabledSites),
     // Ids are deterministic per dose slot, so a skip/defer of the same slot on both devices
-    // merges field by field instead of duplicating. Older data may predate this field.
+    // merges cleanly instead of duplicating. Older data may predate this field.
     doseAdjustments: mergeEntityList(
       b.doseAdjustments ?? [],
       l.doseAdjustments ?? [],
       r.doseAdjustments ?? [],
-      (bb, ll, rr) => mergeFields(bb, ll, rr),
+      mergeDoseAdjustment,
       'append'
     ),
     vialHistory: mergeEntityList(
