@@ -466,14 +466,52 @@ export function formatRelativeDayTime(date: Date, now: Date = new Date()): strin
   return `${day} ${time}`;
 }
 
-/** Short label for a scheduled date relative to today, e.g. "Yesterday" or "Mon, Dec 15". */
+/** Short label for a scheduled date relative to today, e.g. "Tomorrow", "Yesterday", or "Mon, Dec 15". */
 export function formatScheduledDayLabel(dateKey: string, todayKey: string): string {
   const diff = daysBetweenDateKeys(dateKey, todayKey);
   if (diff === 0) return 'Today';
   if (diff === 1) return 'Yesterday';
+  if (diff === -1) return 'Tomorrow';
   return parseLocalDateKey(dateKey).toLocaleDateString([], {
     weekday: 'short',
     month: 'short',
     day: 'numeric',
   });
+}
+
+export interface UpcomingScheduleDay {
+  dateKey: string;
+  items: ChecklistItem[];
+}
+
+/**
+ * Returns upcoming days (starting tomorrow, up to `daysAhead` days) that have scheduled
+ * or carried-over deferred doses due. Respects active/non-deleted protocols, cycling,
+ * specific days, start dates, skips, and deferrals.
+ */
+export function getUpcomingSchedule(
+  protocols: Protocol[],
+  logs: DoseLog[],
+  adjustments: DoseAdjustment[],
+  todayKey: string,
+  daysAhead = 7
+): UpcomingScheduleDay[] {
+  const activeProtocols = protocols.filter((p) => p.active && !p.deletedAt);
+  if (activeProtocols.length === 0 || daysAhead <= 0) return [];
+
+  const base = parseLocalDateKey(todayKey);
+  const days: UpcomingScheduleDay[] = [];
+
+  for (let offset = 1; offset <= daysAhead; offset++) {
+    const dt = new Date(base.getFullYear(), base.getMonth(), base.getDate() + offset);
+    const dateKey = toLocalDateKey(dt);
+    const items = getDailyChecklist(activeProtocols, logs, adjustments, dateKey).filter(
+      (item) => !item.protocolDeleted && isChecklistItemDue(item)
+    );
+    if (items.length > 0) {
+      days.push({ dateKey, items });
+    }
+  }
+
+  return days;
 }

@@ -2,8 +2,11 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CalendarCheck2,
+  CalendarDays,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Edit3,
   Flame,
@@ -39,8 +42,10 @@ import {
   formatScheduleLabel,
   formatScheduledDayLabel,
   getDailyChecklist,
+  getUpcomingSchedule,
   getVialStatus,
   isChecklistItemDue,
+  parseLocalDateKey,
   RECONSTITUTION_MAX_DAYS,
   toLocalDateKey,
   type ChecklistItem,
@@ -165,6 +170,24 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [extraProtocolIds, setExtraProtocolIds] = useState<string[]>([]);
   const [extraMenuOpen, setExtraMenuOpen] = useState(false);
   const [sheetItems, setSheetItems] = useState<BatchLogItem[] | null>(null);
+  const [upcomingDaysAhead, setUpcomingDaysAhead] = useState<7 | 14 | 30>(7);
+  const [upcomingExpanded, setUpcomingExpanded] = useState(true);
+
+  const upcomingSchedule = useMemo(
+    () =>
+      getUpcomingSchedule(
+        visibleProtocols,
+        logs,
+        doseAdjustments,
+        todayKey,
+        upcomingDaysAhead
+      ),
+    [visibleProtocols, logs, doseAdjustments, todayKey, upcomingDaysAhead]
+  );
+  const upcomingTotalDoses = useMemo(
+    () => upcomingSchedule.reduce((sum, day) => sum + day.items.length, 0),
+    [upcomingSchedule]
+  );
 
   const slotKeyOf = (item: ChecklistItem) =>
     `${item.protocol.id}|${item.scheduledDateKey}|${item.slotIndex}`;
@@ -819,6 +842,127 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       )}
 
+
+      {/* Upcoming Scheduled Doses */}
+      {activeProtocols.length > 0 && (
+        <section
+          id="upcoming-doses-section"
+          className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <button
+              id="btn-toggle-upcoming"
+              type="button"
+              onClick={() => setUpcomingExpanded((open) => !open)}
+              aria-expanded={upcomingExpanded}
+              className="inline-flex items-center gap-2 text-left cursor-pointer group"
+            >
+              <CalendarDays className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
+              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100 group-hover:text-teal-700 dark:group-hover:text-teal-300 transition-colors">
+                Upcoming Doses
+              </h2>
+              <span className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 font-mono text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                {upcomingTotalDoses} in next {upcomingDaysAhead}d
+              </span>
+              {upcomingExpanded ? (
+                <ChevronUp className="w-4 h-4 text-slate-400" />
+              ) : (
+                <ChevronDown className="w-4 h-4 text-slate-400" />
+              )}
+            </button>
+
+            <div className="inline-flex rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-0.5">
+              {([7, 14, 30] as const).map((days) => (
+                <button
+                  key={days}
+                  type="button"
+                  onClick={() => {
+                    setUpcomingDaysAhead(days);
+                    setUpcomingExpanded(true);
+                  }}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                    upcomingDaysAhead === days
+                      ? 'bg-white dark:bg-slate-900 text-teal-700 dark:text-teal-300 shadow-xs'
+                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                  }`}
+                >
+                  {days}d
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {upcomingExpanded && (
+            <div className="mt-4">
+              {upcomingSchedule.length === 0 ? (
+                <p className="text-sm text-slate-500 dark:text-slate-400 py-3">
+                  No doses scheduled in the next {upcomingDaysAhead} days.
+                </p>
+              ) : (
+                <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-96 overflow-y-auto pr-1">
+                  {upcomingSchedule.map((day) => {
+                    const dayLabel = formatScheduledDayLabel(day.dateKey, todayKey);
+                    const fullDate = parseLocalDateKey(day.dateKey).toLocaleDateString(undefined, {
+                      weekday: 'short',
+                      month: 'short',
+                      day: 'numeric',
+                    });
+                    return (
+                      <div
+                        key={day.dateKey}
+                        className="py-3 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-start gap-2 sm:gap-4"
+                      >
+                        <div className="sm:w-36 shrink-0">
+                          <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                            {dayLabel}
+                          </div>
+                          {dayLabel === 'Tomorrow' && (
+                            <div className="text-[11px] text-slate-400">{fullDate}</div>
+                          )}
+                        </div>
+                        <ul className="flex-1 space-y-1.5">
+                          {day.items.map((item) => (
+                            <li
+                              key={`${item.protocol.id}|${item.scheduledDateKey}|${item.slotIndex}`}
+                              className="flex flex-wrap items-center justify-between gap-2 text-xs"
+                            >
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span
+                                  className="w-2.5 h-2.5 rounded-full shrink-0"
+                                  style={{ backgroundColor: item.protocol.color }}
+                                />
+                                <span className="font-semibold text-slate-900 dark:text-slate-100">
+                                  {item.protocol.name}
+                                </span>
+                                <span
+                                  className={`px-1.5 py-0.5 rounded text-[11px] ${
+                                    item.carriedOver
+                                      ? 'bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 font-medium'
+                                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                                  }`}
+                                >
+                                  {item.slotLabel}
+                                  {item.carriedOver &&
+                                    ` · from ${formatScheduledDayLabel(item.scheduledDateKey, todayKey)}`}
+                                </span>
+                                <span className="text-[11px] text-slate-400">{item.protocol.route}</span>
+                              </div>
+                              <span className="px-2 py-0.5 rounded-md bg-teal-50 dark:bg-teal-950/50 font-mono text-[11px] font-semibold text-teal-700 dark:text-teal-300">
+                                {item.protocol.doseAmount} {item.protocol.doseUnit} ·{' '}
+                                {formatNumber(item.protocol.syringeUnits, 1)} IU
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Active Protocols Grid */}
       <section className="space-y-3">

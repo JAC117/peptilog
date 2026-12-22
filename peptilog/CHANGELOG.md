@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.5.0
+
+- **Dashboard — Upcoming Doses:** added a collapsible **Upcoming Doses** section below **Today's Doses** with **7d / 14d / 30d** range toggles, grouping upcoming doses by day starting from **Tomorrow** and respecting active/paused/deleted protocols, cycling, specific weekdays, future start dates, skips, and carried-over deferrals.
+- **History — Future Calendar Days:** future days with scheduled doses are now highlighted with a **`N due`** count and **Scheduled** legend swatch; clicking any future date opens a **Scheduled doses** breakdown for that day (or notes a rest day).
+
 ## 2.4.0
 
 - **Unified vial reconstitution & cold storage linking:** **Protocols → New Vial**, **Storage → Pull 1 → Fridge**, and **Calculator → Apply to Existing Protocol…** now open a single `ReconstituteVialModal` with FEFO-sorted backup vial selection, expiration warnings, live old→new draw previews, optional diluent reference, previous-vial finishing, and double-submit protection.

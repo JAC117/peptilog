@@ -156,3 +156,55 @@ describe('getDailyChecklist with deleted protocols', () => {
     });
   });
 });
+
+describe('getUpcomingSchedule', () => {
+  it('lists future scheduled doses starting tomorrow and includes carried-over deferrals', async () => {
+    const { formatScheduledDayLabel, getUpcomingSchedule } = await import('../../src/utils/schedule');
+    const { makeAdjustment } = await import('../fixtures/factories');
+
+    const eod = makeProtocol({
+      id: 'p-eod',
+      name: 'TB-500',
+      frequencyType: 'every_other_day',
+      startDate: '2026-12-16',
+    });
+    const futureStart = makeProtocol({
+      id: 'p-future',
+      name: 'CJC-1295',
+      frequencyType: 'daily',
+      startDate: '2026-12-18',
+    });
+    const paused = makeProtocol({ id: 'p-paused', name: 'Paused', active: false });
+    const deleted = makeProtocol({
+      id: 'p-del',
+      name: 'Deleted',
+      active: false,
+      deletedAt: '2026-12-15T00:00:00.000Z',
+    });
+
+    // Defer today's TB-500 dose to tomorrow (Dec 17)
+    const defer = makeAdjustment({
+      protocolId: 'p-eod',
+      dateKey: '2026-12-16',
+      slotIndex: 0,
+      kind: 'deferred',
+      deferredUntil: localIso('2026-12-17', 9),
+    });
+
+    const upcoming = getUpcomingSchedule(
+      [eod, futureStart, paused, deleted],
+      [],
+      [defer],
+      '2026-12-16',
+      3
+    );
+
+    // Dec 17: carried-over TB-500 only; Dec 18: TB-500 + CJC-1295; Dec 19: CJC-1295
+    expect(upcoming.map((d) => [d.dateKey, d.items.map((i) => `${i.protocol.name}${i.carriedOver ? '*' : ''}`)])).toEqual([
+      ['2026-12-17', ['TB-500*']],
+      ['2026-12-18', ['TB-500', 'CJC-1295']],
+      ['2026-12-19', ['CJC-1295']],
+    ]);
+    expect(formatScheduledDayLabel('2026-12-17', '2026-12-16')).toBe('Tomorrow');
+  });
+});
