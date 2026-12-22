@@ -104,4 +104,19 @@ test('deferring to tomorrow moves the dose to the next day, where logging it cre
     .flatMap((u) => u.logs)
     .find((l) => l.protocolId === protocolId && l.scheduledDateKey === dayKey);
   expect(logged?.slotIndex).toBe(Number(slotIndex));
+
+  // History lists the deferred dose only under the day it was actually taken (offset + 1)
+  const tomorrow = futureDay(offset + 1, 9);
+  const tomorrowKey = toLocalDateKey(tomorrow);
+  await page.getByRole('button', { name: 'History' }).first().click();
+  await page.getByRole('button', { name: new RegExp(`^${tomorrow.getDate()}(\\D|$)`) }).click();
+  await expect(page.getByText(/Clear day filter/)).toContainText(tomorrowKey);
+  await expect(page.getByText('for Yesterday')).toBeVisible();
+
+  if (day.getMonth() !== tomorrow.getMonth()) {
+    await page.getByRole('button', { name: 'Previous month' }).click();
+  }
+  await page.getByRole('button', { name: new RegExp(`^${day.getDate()}(\\D|$)`) }).click();
+  await expect(page.getByText(/Clear day filter/)).toContainText(dayKey);
+  await expect(page.getByText('for Yesterday')).toBeHidden();
 });

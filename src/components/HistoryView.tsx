@@ -35,6 +35,7 @@ import {
   computeAdherenceStreak,
   formatRelativeDayTime,
   formatScheduleLabel,
+  formatScheduledDayLabel,
   getLogScheduleDateKey,
   getScheduledSlotsForDate,
   getSlotStatus,
@@ -658,6 +659,12 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                             hour: '2-digit',
                             minute: '2-digit',
                           })}
+                          {log.scheduledDateKey &&
+                            log.scheduledDateKey !== toLocalDateKey(new Date(log.timestamp)) && (
+                              <span className="ml-1.5 px-1.5 py-0.5 rounded bg-sky-50 dark:bg-sky-950/50 text-[10px] font-sans font-medium text-sky-700 dark:text-sky-300">
+                                for {formatScheduledDayLabel(log.scheduledDateKey, todayKey)}
+                              </span>
+                            )}
                         </td>
                         <td className="py-3 pr-4 font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
                           {log.protocolName}
