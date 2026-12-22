@@ -121,12 +121,8 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
     return [...logs]
       .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
       .filter((l) => {
-        if (selectedDayKey) {
-          const loggedDayKey = toLocalDateKey(new Date(l.timestamp));
-          const scheduledDayKey = getLogScheduleDateKey(l);
-          if (loggedDayKey !== selectedDayKey && scheduledDayKey !== selectedDayKey) {
-            return false;
-          }
+        if (selectedDayKey && toLocalDateKey(new Date(l.timestamp)) !== selectedDayKey) {
+          return false;
         }
         if (protocolFilter !== 'all' && l.protocolId !== protocolFilter) {
           return false;
