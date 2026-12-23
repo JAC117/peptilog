@@ -1,60 +1,24 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import {
+  addProtocol,
   andWaitForSave,
   closeDevices,
+  dailyProtocol,
   freshDayOffset,
   futureDay,
   isStateCall,
+  mine,
   openDevice,
-  putServerUsers,
-  seededServerState,
-  serverState,
+  rid,
+  shiftKey,
   toLocalDateKey,
+  type Rec,
+  type UserRec,
 } from './helpers';
 
 /** Vial tracking: backfilled doses, past-dated vials, calculator apply, edits, and restores. */
 
 test.afterEach(closeDevices);
-
-const rid = (prefix: string) => `${prefix}-${Math.floor(Math.random() * 1e9)}`;
-const shiftKey = (d: Date, days: number) => {
-  const x = new Date(d);
-  x.setDate(x.getDate() + days);
-  return toLocalDateKey(x);
-};
-
-type Rec = Record<string, unknown>;
-type UserRec = { protocols: Rec[]; logs: Rec[]; vialHistory: Rec[]; name: string };
-
-/** Adds a daily protocol (and its vial records / logs) to the server before a device opens. */
-async function addProtocol(
-  browser: Parameters<typeof seededServerState>[0],
-  edit: (u: UserRec) => void
-) {
-  const state = await seededServerState(browser);
-  const users = structuredClone(state.users) as unknown as UserRec[];
-  edit(users[0]);
-  await putServerUsers(browser, users as never, state.revision);
-}
-
-const dailyProtocol = (id: string, name: string, extra: Rec = {}): Rec => ({
-  id,
-  name,
-  doseAmount: 250,
-  doseUnit: 'mcg',
-  syringeUnits: 10,
-  volumeMl: 0.1,
-  syringeSize: 0.5,
-  route: 'SubQ',
-  frequencyType: 'daily',
-  startDate: '2026-01-01',
-  vialQuantityMg: 5,
-  remainingMg: 5,
-  bacWaterMl: 2,
-  active: true,
-  color: '#0d9488',
-  ...extra,
-});
 
 const vialRec = (id: string, protocolId: string, name: string, extra: Rec = {}): Rec => ({
   id,
@@ -66,15 +30,6 @@ const vialRec = (id: string, protocolId: string, name: string, extra: Rec = {}):
   reconstitutedAt: new Date().toISOString(),
   ...extra,
 });
-
-const mine = async (page: Page, protocolId: string) => {
-  const user = (await serverState(page)).users[0] as unknown as UserRec;
-  return {
-    protocol: user.protocols.find((p) => p.id === protocolId) as Rec,
-    logs: user.logs.filter((l) => l.protocolId === protocolId),
-    vials: user.vialHistory.filter((v) => v.protocolId === protocolId),
-  };
-};
 
 test('a backfilled dose is recorded against the vial open on its date, not the current one', async ({
   browser,

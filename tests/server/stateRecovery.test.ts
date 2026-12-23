@@ -89,12 +89,35 @@ describe('/api/state durability and recovery', () => {
     const restored = await (await fetch(`${server.baseUrl}/api/state`)).json();
     expect(restored).toMatchObject({ revision: 1, storeId });
     expect(Date.parse(restored.recoveredAt)).toBeGreaterThanOrEqual(before - 1000);
+    expect(restored.recoveredRevision).toBe(1);
 
     // The marker stays with later saves, so a device that synced before the damage can tell
     const next = await (await putState(server, { users: [makeUser()], baseRevision: 1 })).json();
     expect(next.storeId).toBe(storeId);
     const after = await (await fetch(`${server.baseUrl}/api/state`)).json();
     expect(after.recoveredAt).toBe(restored.recoveredAt);
+    expect(after).toMatchObject({ revision: 2, recoveredRevision: 1 });
+  });
+
+  it('refuses a save based on different data that had the same revision number', async () => {
+    server = await startAddonServer();
+    await putState(server, { users: [makeUser({ name: 'first' })], baseRevision: 0 });
+    const backedUp = fs.readFileSync(stateFile(server));
+    const seen = await (await putState(server, { users: [makeUser({ name: 'second' })], baseRevision: 1 })).json();
+
+    // A backup is restored, then another device saves: revision 2 again, with other data
+    fs.writeFileSync(stateFile(server), backedUp);
+    await new Promise((r) => setTimeout(r, 5));
+    const other = await (await putState(server, { users: [makeUser({ name: 'other' })], baseRevision: 1 })).json();
+    expect(other.revision).toBe(seen.revision);
+
+    const stale = { users: [makeUser({ name: 'stale' })], baseRevision: 2 };
+    const refused = await putState(server, { ...stale, baseUpdatedAt: seen.updatedAt });
+    expect(refused.status).toBe(409);
+    expect((await refused.json()).state).toMatchObject({ revision: 2, users: [{ name: 'other' }] });
+
+    expect((await putState(server, { ...stale, baseUpdatedAt: 5 })).status).toBe(400);
+    expect((await putState(server, { ...stale, baseUpdatedAt: other.updatedAt })).status).toBe(200);
   });
 });
 

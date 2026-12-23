@@ -32,6 +32,15 @@ describe('importing dose adjustments', () => {
     expect(importUsers([legacy])[0].doseAdjustments).toEqual([]);
   });
 
+  it('keeps the time a skipped dose had been deferred to', () => {
+    const skip = { id: 'p1|2026-12-16|0', protocolId: 'p1', dateKey: '2026-12-16', slotIndex: 0, kind: 'skipped', createdAt: 'x' };
+    const deferredUntil = '2026-12-17T08:00:00.000Z';
+    const [user] = importUsers([{ ...makeUser(), doseAdjustments: [{ ...skip, deferredUntil }] }]);
+    expect(user.doseAdjustments).toEqual([{ ...skip, deferredUntil }]);
+    const [bad] = importUsers([{ ...makeUser(), doseAdjustments: [{ ...skip, deferredUntil: 'soon' }] }]);
+    expect(bad.doseAdjustments).toEqual([skip]);
+  });
+
   it('keeps valid entries, rebuilds their ids, and drops malformed ones', () => {
     const [user] = importUsers([
       {

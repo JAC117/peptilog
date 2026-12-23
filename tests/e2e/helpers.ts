@@ -159,3 +159,74 @@ export async function startBatch(page: Page): Promise<void> {
   await page.locator('#btn-review-batch').click();
   await expect(page.getByRole('dialog')).toBeVisible();
 }
+
+/** A unique name or id, so repeated runs against the same server don't collide. */
+export const rid = (prefix: string) => `${prefix}-${Math.floor(Math.random() * 1e9)}`;
+export const shiftKey = (d: Date, days: number) => {
+  const x = new Date(d);
+  x.setDate(x.getDate() + days);
+  return toLocalDateKey(x);
+};
+
+export type Rec = Record<string, unknown>;
+export type UserRec = {
+  protocols: Rec[];
+  logs: Rec[];
+  vialHistory: Rec[];
+  inventory: Rec[];
+  doseAdjustments: Rec[];
+  name: string;
+};
+
+/** Adds a daily protocol (and its vial records / logs) to the server before a device opens. */
+export async function addProtocol(
+  browser: Browser,
+  edit: (u: UserRec) => void
+) {
+  const state = await seededServerState(browser);
+  const users = structuredClone(state.users) as unknown as UserRec[];
+  edit(users[0]);
+  await putServerUsers(browser, users as never, state.revision);
+}
+
+export const dailyProtocol = (id: string, name: string, extra: Rec = {}): Rec => ({
+  id,
+  name,
+  doseAmount: 250,
+  doseUnit: 'mcg',
+  syringeUnits: 10,
+  volumeMl: 0.1,
+  syringeSize: 0.5,
+  route: 'SubQ',
+  frequencyType: 'daily',
+  startDate: '2026-01-01',
+  vialQuantityMg: 5,
+  remainingMg: 5,
+  bacWaterMl: 2,
+  active: true,
+  color: '#0d9488',
+  ...extra,
+});
+
+/** What the server holds for one protocol. */
+export const mine = async (page: Page, protocolId: string) => {
+  const user = (await serverState(page)).users[0] as unknown as UserRec;
+  return {
+    protocol: user.protocols.find((p) => p.id === protocolId) as Rec,
+    logs: user.logs.filter((l) => l.protocolId === protocolId),
+    vials: user.vialHistory.filter((v) => v.protocolId === protocolId),
+    adjustments: user.doseAdjustments.filter((a) => a.protocolId === protocolId),
+    inventory: user.inventory,
+  };
+};
+
+/** The dashboard card for a protocol (it has the New Vial, Log and Edit buttons). */
+export const protocolCard = (page: Page, name: string) =>
+  page
+    .locator('div', { hasText: name })
+    .filter({ has: page.getByRole('button', { name: 'New Vial' }) })
+    .last();
+
+/** A protocol's rows in Today's Doses. */
+export const doseRow = (page: Page, name: string) =>
+  page.locator('[data-slot-key]', { hasText: name });
