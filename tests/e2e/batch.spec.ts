@@ -100,6 +100,7 @@ test('extra doses come from "Add extra dose", are never preticked, and never cou
     rows.map((r) => r.getAttribute('data-slot-key'))
   );
   expect(dueBefore.length).toBeGreaterThan(0);
+  const completedBefore = (await page.getByText(/^\d+\/\d+ completed$/).innerText()).trim();
 
   await startSelecting(page);
   await expect(page.locator('[data-extra-protocol]')).toHaveCount(0);
@@ -133,6 +134,12 @@ test('extra doses come from "Add extra dose", are never preticked, and never cou
       'pending'
     );
   }
+
+  // The extra dose is listed in Today's Doses as logged, without changing the completed count
+  await expect(
+    page.locator('[data-slot-status="logged"]', { hasText: 'Extra dose' })
+  ).toHaveCount(1);
+  await expect(page.getByText(completedBefore, { exact: true })).toBeVisible();
 });
 
 test('the confirm sheet takes focus and the checklist behind it is inert until Back', async ({

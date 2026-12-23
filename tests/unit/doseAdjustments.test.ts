@@ -234,3 +234,49 @@ describe('matching logs to scheduled slots', () => {
     });
   });
 });
+
+describe('additional doses on the daily checklist', () => {
+  const p1 = makeProtocol({ id: 'p1', frequencyType: 'daily', startDate: '2026-11-01' });
+  const takenAt = (hour: number, extra: Partial<Parameters<typeof makeLog>[1]> = {}) =>
+    makeLog(`l-${hour}`, { protocolId: 'p1', timestamp: localIso(TODAY, hour), ...extra });
+  const rows = (logs: ReturnType<typeof makeLog>[], protocols = [p1]) =>
+    getDailyChecklist(protocols, logs, [], TODAY).map((i) => ({
+      label: i.slotLabel,
+      status: i.status,
+      log: i.logged?.id,
+      additional: Boolean(i.additionalDose),
+    }));
+
+  it('lists an extra dose after the scheduled dose, as logged', () => {
+    expect(rows([takenAt(8, { slotIndex: 0 }), takenAt(12, { unscheduled: true })])).toEqual([
+      { label: 'Daily Dose', status: 'logged', log: 'l-8', additional: false },
+      { label: 'Extra dose', status: 'logged', log: 'l-12', additional: true },
+    ]);
+  });
+
+  it('lists a dose beyond the schedule (e.g. a second dose from a protocol card)', () => {
+    expect(rows([takenAt(8, { slotIndex: 0 }), takenAt(13)])).toEqual([
+      { label: 'Daily Dose', status: 'logged', log: 'l-8', additional: false },
+      { label: 'Logged dose', status: 'logged', log: 'l-13', additional: true },
+    ]);
+  });
+
+  it('lists doses on a rest day or for a paused protocol', () => {
+    const paused = { ...p1, active: false };
+    expect(rows([takenAt(9)], [paused])).toEqual([
+      { label: 'Logged dose', status: 'logged', log: 'l-9', additional: true },
+    ]);
+  });
+
+  it('never repeats a dose that already fills a slot, and ignores other days', () => {
+    const yesterday = makeLog('y', { protocolId: 'p1', timestamp: localIso('2026-12-15', 9), unscheduled: true });
+    expect(rows([takenAt(8, { slotIndex: 0 }), yesterday])).toEqual([
+      { label: 'Daily Dose', status: 'logged', log: 'l-8', additional: false },
+    ]);
+  });
+
+  it('keeps additional doses out of what is due', () => {
+    const items = getDailyChecklist([p1], [takenAt(12, { unscheduled: true })], [], TODAY);
+    expect(items.filter(isChecklistItemDue).map((i) => i.slotLabel)).toEqual(['Daily Dose']);
+  });
+});

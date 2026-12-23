@@ -86,7 +86,7 @@ describe('getDailyChecklist with deleted protocols', () => {
     });
 
     const checklist = getDailyChecklist([], [amLog, yesterdayLog, extraLog], [], '2026-12-16');
-    expect(checklist).toHaveLength(1);
+    expect(checklist).toHaveLength(2);
     expect(checklist[0]).toMatchObject({
       status: 'logged',
       protocolDeleted: true,
@@ -95,6 +95,14 @@ describe('getDailyChecklist with deleted protocols', () => {
       logged: amLog,
     });
     expect(checklist[0].protocol.name).toBe('TB-500');
+    // An extra dose taken today is listed too, as an additional (unscheduled) dose
+    expect(checklist[1]).toMatchObject({
+      status: 'logged',
+      protocolDeleted: true,
+      additionalDose: true,
+      slotLabel: 'Extra dose',
+      logged: extraLog,
+    });
   });
 
   it('removes a deleted protocol completely from Today\'s Doses when it was not dosed today', () => {
