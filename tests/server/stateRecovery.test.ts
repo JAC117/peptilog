@@ -97,6 +97,14 @@ describe('/api/state durability and recovery', () => {
     const after = await (await fetch(`${server.baseUrl}/api/state`)).json();
     expect(after.recoveredAt).toBe(restored.recoveredAt);
     expect(after).toMatchObject({ revision: 2, recoveredRevision: 1 });
+
+    // Once a device that saw the lost writes puts them back with clearRecovery, the marker clears
+    expect((await putState(server, { users: [makeUser()], baseRevision: 2, clearRecovery: 'yes' })).status).toBe(400);
+    const cleared = await putState(server, { users: [makeUser({ name: 'recovered' })], baseRevision: 2, clearRecovery: true });
+    expect(cleared.status).toBe(200);
+    const finalState = await (await fetch(`${server.baseUrl}/api/state`)).json();
+    expect(finalState.recoveredAt).toBeUndefined();
+    expect(finalState.recoveredRevision).toBeUndefined();
   });
 
   it('refuses a save based on different data that had the same revision number', async () => {

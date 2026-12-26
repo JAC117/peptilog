@@ -18,7 +18,9 @@ describe('applyProtocolEdits', () => {
 
   it('clears a field the user emptied', () => {
     const withNotes = { ...opened, notes: 'old' };
-    expect(applyProtocolEdits(withNotes, { ...withNotes, notes: undefined }, withNotes).notes).toBeUndefined();
+    const saved = applyProtocolEdits(withNotes, { ...withNotes, notes: undefined }, withNotes);
+    expect(saved.notes).toBeUndefined();
+    expect('notes' in saved).toBe(false);
   });
 
   it('works out the draw from the combined dose and vial', () => {

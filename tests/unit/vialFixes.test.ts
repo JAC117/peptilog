@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { VialRecord } from '../../src/types';
 import { findVialForDose, namesMatchCompound } from '../../src/utils/reconstitution';
 import { mergeUsersThreeWay } from '../../src/utils/syncMerge';
-import { localIso, makeLog, makeProtocol, makeUser } from '../fixtures/factories';
+import { localIso, makeInventoryItem, makeLog, makeProtocol, makeUser } from '../fixtures/factories';
 
 const vial = (overrides: Partial<VialRecord> & Pick<VialRecord, 'id'>): VialRecord => ({
   protocolId: 'p1',
@@ -86,20 +86,26 @@ describe('mergeUsersThreeWay with a new vial started on both devices', () => {
       vialResetAt: at,
     });
 
-  it('closes the other device\'s vial and counts its doses against the kept one', () => {
+  it('closes the other device\'s vial and fridge item and counts its doses against the kept one', () => {
     const local = makeUser({
-      protocols: [reset('vL', '2026-12-16T08:00:00.000Z', 5)],
+      protocols: [{ ...reset('vL', '2026-12-16T08:00:00.000Z', 5), activeInventoryItemId: 'inv-fridge-L' }],
       logs: [],
+      inventory: [
+        makeInventoryItem({ id: 'inv-fridge-L', form: 'reconstituted', location: 'fridge', protocolId: 'p1', status: 'active' }),
+      ],
       vialHistory: [
-        vial({ id: 'vL', reconstitutedDate: '2026-12-16', reconstitutedAt: '2026-12-16T08:00:00.000Z' }),
+        vial({ id: 'vL', fridgeInventoryItemId: 'inv-fridge-L', reconstitutedDate: '2026-12-16', reconstitutedAt: '2026-12-16T08:00:00.000Z' }),
         vial({ id: 'v0', endedAt: '2026-12-16T08:00:00.000Z', endReason: 'replaced' }),
       ],
     });
     const remote = makeUser({
-      protocols: [reset('vR', '2026-12-16T08:05:00.000Z', 4.75)],
+      protocols: [{ ...reset('vR', '2026-12-16T08:05:00.000Z', 4.75), activeInventoryItemId: 'inv-fridge-R' }],
       logs: [makeLog('remote-dose', { protocolId: 'p1', vialId: 'vR', batchNumber: 'LOT-vR', doseAmount: 250, doseUnit: 'mcg' })],
+      inventory: [
+        makeInventoryItem({ id: 'inv-fridge-R', form: 'reconstituted', location: 'fridge', protocolId: 'p1', status: 'active' }),
+      ],
       vialHistory: [
-        vial({ id: 'vR', reconstitutedDate: '2026-12-16', reconstitutedAt: '2026-12-16T08:05:00.000Z' }),
+        vial({ id: 'vR', fridgeInventoryItemId: 'inv-fridge-R', reconstitutedDate: '2026-12-16', reconstitutedAt: '2026-12-16T08:05:00.000Z' }),
         vial({ id: 'v0', endedAt: '2026-12-16T08:05:00.000Z', endReason: 'replaced' }),
       ],
     });
@@ -112,6 +118,8 @@ describe('mergeUsersThreeWay with a new vial started on both devices', () => {
     expect(merged.vialHistory.find((v) => v.id === 'vR')).toMatchObject({ endReason: 'replaced' });
     expect(merged.vialHistory.find((v) => v.id === 'vR')?.endedAt).toBeTruthy();
     expect(merged.vialHistory.find((v) => v.id === 'vL')?.endedAt).toBeUndefined();
+    expect(merged.inventory.find((i) => i.id === 'inv-fridge-R')?.status).toBe('finished');
+    expect(merged.inventory.find((i) => i.id === 'inv-fridge-L')?.status).toBe('active');
   });
 
   it('leaves a single device\'s new vial alone', () => {

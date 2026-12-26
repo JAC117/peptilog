@@ -85,54 +85,115 @@ test('a vial recorded as mixed on an earlier day takes the doses logged after th
   await page.locator('#recon-date').fill(shiftKey(day, -2));
   await andWaitForSave(page, () => page.locator('#btn-confirm-reconstitute').click());
 
-  const { protocol, logs } = await mine(page, id);
+  const { protocol, logs, vials } = await mine(page, id);
   const newVialId = protocol.activeVialId;
   expect(newVialId).not.toBe('vOld');
   // The dose the day after mixing moves to the new vial; the one on the mixing day stays
   expect(logs.find((l) => String(l.id).startsWith('after'))?.vialId).toBe(newVialId);
   expect(logs.find((l) => String(l.id).startsWith('mixday'))?.vialId).toBe('vOld');
   expect(protocol.remainingMg).toBe(4.75);
+  // Previous vial ends on the replacement date rather than today
+  const oldVial = vials.find((v) => v.id === 'vOld');
+  expect(toLocalDateKey(new Date(String(oldVial?.endedAt)))).toBe(shiftKey(day, -2));
 });
 
-test('Calculator → Apply to Existing Protocol keeps the calculator values, syringe included', async ({
+test('Calculator → Apply to Existing Protocol keeps the calculator values, syringe included, and ignores mismatched stock size', async ({
   browser,
 }) => {
-  const [id, name] = [rid('p'), `CalcApply ${rid('x')}`];
+  const day = futureDay(freshDayOffset(), 10);
+  const [id, name, stockId] = [rid('p'), `CalcApply ${rid('x')}`, rid('inv')];
   await addProtocol(browser, (u) => {
-    u.protocols.unshift(dailyProtocol(id, name, { reconstitutedDate: '2026-01-01' }));
+    // 1.0 mL syringe and large dose so 0.3 mL from calculator triggers overflow warning with "0.3 mL"
+    u.protocols.unshift(
+      dailyProtocol(id, name, { reconstitutedDate: '2026-01-01', syringeSize: 1.0, doseAmount: 2000, doseUnit: 'mcg' })
+    );
+    // 5 mg stock of the same compound should NOT be auto-selected for a 10 mg calculator setup
+    u.inventory.unshift({
+      id: stockId,
+      name,
+      form: 'lyophilized',
+      location: 'freezer',
+      quantity: 3,
+      strengthAmount: 5,
+      strengthUnit: 'mg',
+      batchNumber: 'LOT-5MG',
+      updatedAt: day.toISOString(),
+    });
   });
-  const page = await openDevice(browser, futureDay(freshDayOffset(), 10));
+  const page = await openDevice(browser, day);
 
   await page.getByRole('button', { name: 'Calculator' }).first().click();
   await page.getByRole('button', { name: '5mg + 2.5mL → 200mcg' }).click(); // 0.3 mL syringe
   await page.locator('#calc-vial-qty').fill('10');
   await page.locator('#btn-apply-to-protocol').click();
   await page.locator('#recon-protocol').selectOption(id);
+  await expect(page.locator('#recon-source-item')).toHaveValue('');
   await expect(page.locator('#recon-vial-mg')).toHaveValue('10');
   await expect(page.locator('#recon-bac-ml')).toHaveValue('2.5');
+  // 2000 mcg at 4 mg/mL = 0.5 mL > 0.3 mL calculator syringe (must report 0.3 mL, not protocol's 1.0 mL)
+  await expect(page.getByText('Exceeds 0.3 mL syringe capacity.')).toBeVisible();
   await andWaitForSave(page, () => page.locator('#btn-confirm-reconstitute').click());
 
-  const { protocol } = await mine(page, id);
+  const { protocol, inventory } = await mine(page, id);
   expect(protocol).toMatchObject({ vialQuantityMg: 10, bacWaterMl: 2.5, syringeSize: 0.3, remainingMg: 10 });
+  expect(inventory.find((i) => i.id === stockId)?.quantity).toBe(3);
 });
 
-test('editing BAC water in the protocol form updates the active vial record', async ({ browser }) => {
-  const [id, name] = [rid('p'), `EditVial ${rid('x')}`];
+test('editing a protocol updates its active vial record and linked fridge item', async ({ browser }) => {
+  const day = futureDay(freshDayOffset(), 10);
+  const [id, name, renamed, fridgeId] = [rid('p'), `EditVial ${rid('x')}`, `Renamed ${rid('x')}`, rid('inv')];
   await addProtocol(browser, (u) => {
     u.protocols.unshift(
-      dailyProtocol(id, name, { activeVialId: 'vE', reconstitutedDate: '2026-01-01', bacWaterMl: 1, syringeUnits: 5, volumeMl: 0.05 })
+      dailyProtocol(id, name, {
+        activeVialId: 'vE',
+        activeInventoryItemId: fridgeId,
+        reconstitutedDate: '2026-01-01',
+        bacWaterMl: 1,
+        syringeUnits: 5,
+        volumeMl: 0.05,
+      })
     );
-    u.vialHistory.unshift(vialRec('vE', id, name, { reconstitutedDate: '2026-01-01', bacWaterMl: 1, concentrationMgPerMl: 5 }));
+    u.vialHistory.unshift(
+      vialRec('vE', id, name, {
+        fridgeInventoryItemId: fridgeId,
+        reconstitutedDate: '2026-01-01',
+        bacWaterMl: 1,
+        concentrationMgPerMl: 5,
+      })
+    );
+    u.inventory.unshift({
+      id: fridgeId,
+      name,
+      form: 'reconstituted',
+      location: 'fridge',
+      quantity: 1,
+      strengthAmount: 5,
+      strengthUnit: 'mg',
+      reconstitutedDate: '2026-01-01',
+      bacWaterMl: 1,
+      protocolId: id,
+      status: 'active',
+      updatedAt: day.toISOString(),
+    });
   });
-  const page = await openDevice(browser, futureDay(freshDayOffset(), 10));
+  const page = await openDevice(browser, day);
 
   const card = page.locator('div', { hasText: name }).filter({ has: page.getByRole('button', { name: 'New Vial' }) }).last();
   await card.locator('button[title="Edit protocol"]').click();
+  await page.locator('#proto-name').fill(renamed);
   await page.locator('#proto-bac-ml').fill('2');
   await andWaitForSave(page, () => page.locator('#btn-submit-protocol').click());
 
-  const { vials } = await mine(page, id);
-  expect(vials.find((v) => v.id === 'vE')).toMatchObject({ bacWaterMl: 2, concentrationMgPerMl: 2.5 });
+  const { vials, inventory } = await mine(page, id);
+  expect(vials.find((v) => v.id === 'vE')).toMatchObject({
+    protocolName: renamed,
+    bacWaterMl: 2,
+    concentrationMgPerMl: 2.5,
+  });
+  expect(inventory.find((i) => i.id === fridgeId)).toMatchObject({
+    name: renamed,
+    bacWaterMl: 2,
+  });
 });
 
 test('an older copy restored from a Home Assistant backup is kept, not overwritten', async ({ browser }) => {

@@ -74,11 +74,34 @@ describe('merging data that was reloaded', () => {
 });
 
 describe('withoutLostWrites', () => {
-  it('puts back doses the server lost, keeping what others have logged since', () => {
-    const seen = [makeUser({ logs: [makeLog('lost'), makeLog('l0')] })];
-    const local = [makeUser({ logs: [makeLog('unsent'), makeLog('lost'), makeLog('l0')] })];
-    const remote = [makeUser({ logs: [makeLog('others'), makeLog('l0')] })];
+  it('puts back doses the server lost, keeping what others have logged since and deducting both from remainingMg', () => {
+    const pBase = makeProtocol({ id: 'p1', activeVialId: 'v0', vialQuantityMg: 5, remainingMg: 4.75 });
+    const pRemote = makeProtocol({ id: 'p1', activeVialId: 'v0', vialQuantityMg: 5, remainingMg: 4.75 });
+    const seen = [
+      makeUser({
+        protocols: [pBase],
+        logs: [makeLog('lost', { protocolId: 'p1', vialId: 'v0', doseAmount: 250, doseUnit: 'mcg' }), makeLog('l0')],
+      }),
+    ];
+    const local = [
+      makeUser({
+        protocols: [{ ...pBase, remainingMg: 4.5 }],
+        logs: [
+          makeLog('unsent', { protocolId: 'p1', vialId: 'v0', doseAmount: 250, doseUnit: 'mcg' }),
+          makeLog('lost', { protocolId: 'p1', vialId: 'v0', doseAmount: 250, doseUnit: 'mcg' }),
+          makeLog('l0'),
+        ],
+      }),
+    ];
+    const remote = [
+      makeUser({
+        protocols: [pRemote],
+        logs: [makeLog('others', { protocolId: 'p1', vialId: 'v0', doseAmount: 250, doseUnit: 'mcg' }), makeLog('l0')],
+      }),
+    ];
     const merged = mergeUsersThreeWay(withoutLostWrites(seen, remote), local, remote);
     expect(merged[0].logs.map((l) => l.id).sort()).toEqual(['l0', 'lost', 'others', 'unsent']);
+    // 5.0 - 0.25 (lost) - 0.25 (others) - 0.25 (unsent) = 4.25
+    expect(merged[0].protocols[0].remainingMg).toBe(4.25);
   });
 });

@@ -243,7 +243,11 @@ test('a dose the add-on lost to a damaged file is sent back when the next save c
   const resent = page.waitForRequest((r) => r.method() === 'PUT' && r.postDataJSON().baseRevision === live.revision - 1);
   await doseRow(page, name).getByRole('button', { name: 'Log Dose' }).click();
   await submitDose(page);
-  const { users } = (await resent).postDataJSON() as { users: Array<{ logs: Array<{ id: string; protocolId: string }> }> };
+  const { users, clearRecovery } = (await resent).postDataJSON() as {
+    users: Array<{ logs: Array<{ id: string; protocolId: string }> }>;
+    clearRecovery?: boolean;
+  };
+  expect(clearRecovery).toBe(true);
   expect(users[0].logs.filter((l) => l.protocolId === id)).toHaveLength(2);
   expect(users[0].logs.map((l) => l.id)).toContain(lostId);
 });
